@@ -548,7 +548,6 @@ function renderDateRow() {
 function renderBranchControls() {
   const sel = $('#branchSelect');
   const prev = sel.value;
-  const list = state.branches.slice().sort((a, b) => a.name.localeCompare(b.name, 'ko') >= 0 ? 1 : -1);
   const groups = {};
   state.branches.forEach((b) => {
     const c = clientNameOfBranch(b.id) || '거래처';
@@ -949,8 +948,8 @@ function renderMoney() {
   $('#calendarCard').hidden = moneyView !== 'calendar';
   $('#statementCard').hidden = moneyView !== 'statement';
   renderMoneySum();
-  if (moneyView === 'calendar') renderCalendar();
-  else renderStatement();
+  renderCalendar();
+  renderStatement();
 }
 
 function bindMoney() {
@@ -1412,8 +1411,13 @@ function bindExport() {
     if (!answer) return;
     backupLocal();
     state = answer === 'replace' ? incoming : mergeStates(state, incoming);
+    if (state.entries.length) {
+      const latest = state.entries.map((e) => e.date).sort().slice(-1)[0];
+      moneyMonth = monthOf(latest);
+    }
     saveState();
     renderAll();
+    if (activeTab === 'money') renderMoney();
     toast(answer === 'replace' ? '파일 내용으로 바꿨어요' : '파일 내용을 합쳤어요', 'ok');
   });
 
