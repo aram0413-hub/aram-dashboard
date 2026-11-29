@@ -800,7 +800,7 @@ function renderMoneySum() {
     <div class="ms-cell"><p>입력한 날</p><p>${fmtNum(days)}일</p></div>
     <div class="ms-cell"><p>총 수량</p><p>${fmtNum(qty)}개</p></div>
     <div class="ms-cell hl"><p>총 수수료(합계)</p><p>${fmtWon(amount)}</p></div>`;
-  $('#calendarTitle').textContent = `🗓 ${monthLabel(moneyMonth)} 달력`;
+  $('#calendarTitle').textContent = `📅 ${monthLabel(moneyMonth)} 달력`;
 }
 
 function renderCalendar() {
@@ -878,7 +878,7 @@ function renderStatement() {
   const clients = [...new Set(groups.map((g) => g.client).filter(Boolean))];
 
   if (!groups.length) {
-    box.innerHTML = `<div class="empty"><span class="big">🧾</span>
+    box.innerHTML = `<div class="empty"><span class="big">📄</span>
       <p><strong>${esc(monthLabel(moneyMonth))} 내역이 없어요</strong></p>
       <p>1번 화면에서 수량을 입력하면 여기에 자동으로 모여요.</p></div>`;
     return;
@@ -918,7 +918,7 @@ function renderStatement() {
       <p>${esc(monthLabel(moneyMonth))} · 출력일 ${esc(todayStr())}</p>
     </div>
     <table class="stmt-info">
-      <tr><th>공급자</th><td>${orgLines || '<span style="color:#a9a5b8">⚙️ 단가·관리 → 내 정보에서 입력할 수 있어요</span>'}</td></tr>
+      <tr><th>공급자</th><td>${orgLines || '—'}</td></tr>
       <tr><th>공급받는자</th><td>${esc(clients.join(' · ') || '—')}</td></tr>
     </table>
     <table class="stmt-table">

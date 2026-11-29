@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div class="blobs" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
@@ -121,8 +121,8 @@
           <button class="day-btn" id="nextMonth" type="button" aria-label="다음 달">›</button>
         </div>
         <div class="view-tabs" role="tablist" aria-label="금액 보기 선택">
-          <button class="view-tab is-active" type="button" role="tab" data-mview="calendar" aria-selected="true">🗓 월간 달력</button>
-          <button class="view-tab" type="button" role="tab" data-mview="statement" aria-selected="false">🧾 납품내역서</button>
+          <button class="view-tab is-active" type="button" role="tab" data-mview="calendar" aria-selected="true">📅 월간 달력</button>
+          <button class="view-tab" type="button" role="tab" data-mview="statement" aria-selected="false">📄 납품내역서</button>
         </div>
       </div>
       <div class="money-sum" id="moneySum"></div>
@@ -130,7 +130,7 @@
 
     <section class="card" id="calendarCard">
       <div class="card-head">
-        <h2 id="calendarTitle">🗓 월간 달력</h2>
+        <h2 id="calendarTitle">📅 월간 달력</h2>
         <span class="head-hint">날짜 칸을 누르면 그 날 입력으로 이동해요</span>
       </div>
       <div class="cal-wrap">
@@ -143,9 +143,9 @@
 
     <section class="card" id="statementCard" hidden>
       <div class="card-head no-print">
-        <h2>🧾 거래처별 납품내역서</h2>
+        <h2>📄 거래처별 납품내역서</h2>
         <div class="head-actions">
-          <button class="mini-btn" type="button" id="printStatement">🖨 인쇄·PDF</button>
+          <button class="mini-btn" type="button" id="printStatement">🖨️ 인쇄·PDF</button>
           <button class="mini-btn" type="button" id="csvStatement">⬇ CSV</button>
         </div>
       </div>
@@ -263,7 +263,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="cloud.js?v=5"></script>
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="cloud.js?v=6"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>
