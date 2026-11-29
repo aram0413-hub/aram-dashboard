@@ -1,0 +1,14 @@
+{
+  "name": "일일 납품 관리",
+  "short_name": "납품 관리",
+  "description": "거래처·품목별 주문과 출고 수량, 배송 상태를 하루 단위로 기록하는 납품 관리 보드",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fdf9ff",
+  "theme_color": "#ddf7ef",
+  "icons": [
+    { "src": "../icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
