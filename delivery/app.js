@@ -1,7 +1,10 @@
 /* =========================================================
-   일일 납품 관리 · app.js
-   - 거래처 · 품목을 한 번 등록하면 버튼/드롭다운으로 빠르게 입력
-   - 날짜별 주문 수량 · 출고 수량 · 배송 상태 기록
+   납품 관리 · app.js (v2)
+   화면 3개
+     1) 📝 일일 입력   — 지점을 고르고 품목 수량만 입력 (수량 중심, 금액 없음)
+     2) 💰 금액·내역서 — 지점별 단가로 금액 자동 계산 · 월간 달력 · 월말 납품내역서(인쇄/CSV)
+     3) ⚙️ 단가·관리   — 거래처·지점·품목·지점별 단가, 백업, 클라우드 동기화
+   - ?mode=simple 이면 1번 화면만 보이는 간편 입력 모드
    - 이 기기 localStorage 자동 저장 + (로그인 시) 실시간 클라우드 동기화
    - 개인정보·실제 거래처/금액은 코드에 없습니다. (사용자가 직접 등록)
    ========================================================= */
@@ -15,33 +18,42 @@ const uid = () => (window.crypto && crypto.randomUUID)
   ? crypto.randomUUID()
   : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-));
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
-const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, Number(n) || 0));
 
 function fmtNum(n) {
   const v = Number(n) || 0;
   const isInt = Math.abs(v - Math.round(v)) < 1e-9;
-  return isInt
-    ? Math.round(v).toLocaleString('ko-KR')
+  return isInt ? Math.round(v).toLocaleString('ko-KR')
     : v.toLocaleString('ko-KR', { maximumFractionDigits: 3 });
 }
 const fmtInput = (n) => String(round3(n));
-const fmtWon = (n) => (Number(n) || 0).toLocaleString('ko-KR') + '원';
+const fmtWon = (n) => (Math.round(Number(n) || 0)).toLocaleString('ko-KR') + '원';
 
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const fmtDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const todayStr = () => fmtDate(new Date());
+const monthOf = (dateStr) => String(dateStr).slice(0, 7);
 function dateObj(dateStr) {
   const [y, m, d] = String(dateStr).split('-').map(Number);
   return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0);
 }
 function addDays(dateStr, n) {
+  const d = dateObj(dateStr); d.setDate(d.getDate() + n); return fmtDate(d);
+}
+function addMonths(month, n) {
+  const [y, m] = String(month).split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1, 12, 0, 0);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+}
+function monthLabel(month) {
+  const [y, m] = String(month).split('-').map(Number);
+  return `${y}년 ${m}월`;
+}
+function longDate(dateStr) {
   const d = dateObj(dateStr);
-  d.setDate(d.getDate() + n);
-  return fmtDate(d);
+  return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})`;
 }
 function relLabel(dateStr) {
   const t = todayStr();
@@ -49,50 +61,112 @@ function relLabel(dateStr) {
   if (dateStr === addDays(t, -1)) return '어제';
   if (dateStr === addDays(t, 1)) return '내일';
   const diff = Math.round((dateObj(dateStr) - dateObj(t)) / 86400000);
-  if (diff < 0) return `${-diff}일 전`;
-  return `${diff}일 후`;
-}
-function longDate(dateStr) {
-  const d = dateObj(dateStr);
-  return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})`;
+  return diff < 0 ? `${-diff}일 전` : `${diff}일 후`;
 }
 
 /* ====== 1. 상태 · 저장 ====== */
-const LS_KEY = 'delivery-mgmt-v1';
+const LS_KEY = 'delivery-mgmt-v2';
+const LS_V1 = 'delivery-mgmt-v1';
 const LS_BACKUP = 'delivery-mgmt-backup';
-const STATUS_LABEL = { none: '미배송', partial: '부분배송', done: '배송완료' };
+
+const SIMPLE = new URLSearchParams(location.search).get('mode') === 'simple';
 
 function emptyState() {
-  return { version: 1, partners: [], items: [], orders: [], updatedAt: new Date().toISOString() };
+  return {
+    version: 2,
+    clients: [], branches: [], items: [], prices: [], entries: [],
+    org: { name: '', owner: '', bizNo: '', tel: '', addr: '' },
+    updatedAt: new Date().toISOString()
+  };
 }
+
+const str = (v) => (v == null ? '' : String(v));
+const numOrNull = (v) => (v === null || v === undefined || v === '') ? null : (Number(v) || 0);
 
 function normalize(s) {
   const out = emptyState();
   if (!s || typeof s !== 'object') return out;
-  out.partners = Array.isArray(s.partners)
-    ? s.partners.filter((p) => p && p.id && p.name).map((p) => ({
-      id: String(p.id), name: String(p.name), memo: p.memo ? String(p.memo) : '',
-      createdAt: p.createdAt || ''
+
+  const legacyPartners = Array.isArray(s.partners) ? s.partners : null;
+  const legacyOrders = Array.isArray(s.orders) ? s.orders : null;
+
+  /* 거래처 */
+  out.clients = Array.isArray(s.clients)
+    ? s.clients.filter((c) => c && c.id && c.name).map((c) => ({
+      id: str(c.id), name: str(c.name), memo: str(c.memo), createdAt: str(c.createdAt)
     }))
     : [];
+  if (!out.clients.length) {
+    out.clients.push({ id: 'client-default', name: '내 거래처', memo: '', createdAt: new Date().toISOString() });
+  }
+
+  /* 지점 (구버전 partners 포함) */
+  out.branches = Array.isArray(s.branches)
+    ? s.branches.filter((b) => b && b.id && b.name).map((b) => ({
+      id: str(b.id), clientId: str(b.clientId) || out.clients[0].id,
+      name: str(b.name), memo: str(b.memo), createdAt: str(b.createdAt)
+    }))
+    : [];
+  if (legacyPartners) {
+    legacyPartners.forEach((p) => {
+      if (!p || !p.id || !p.name) return;
+      if (out.branches.some((b) => b.id === str(p.id))) return;
+      out.branches.push({
+        id: str(p.id), clientId: out.clients[0].id,
+        name: str(p.name), memo: str(p.memo), createdAt: str(p.createdAt)
+      });
+    });
+  }
+
+  /* 품목 */
   out.items = Array.isArray(s.items)
     ? s.items.filter((i) => i && i.id && i.name).map((i) => ({
-      id: String(i.id), name: String(i.name), unit: i.unit ? String(i.unit) : '개',
-      price: (i.price === null || i.price === undefined || i.price === '') ? null : Number(i.price),
-      createdAt: i.createdAt || ''
+      id: str(i.id), name: str(i.name), unit: str(i.unit) || '개',
+      price: numOrNull(i.price), memo: str(i.memo), createdAt: str(i.createdAt)
     }))
     : [];
-  out.orders = Array.isArray(s.orders)
-    ? s.orders.filter((o) => o && o.id && o.date).map((o) => ({
-      id: String(o.id), date: String(o.date).slice(0, 10),
-      partnerId: o.partnerId ? String(o.partnerId) : '', partnerName: o.partnerName ? String(o.partnerName) : '',
-      itemId: o.itemId ? String(o.itemId) : '', itemName: o.itemName ? String(o.itemName) : '',
-      unit: o.unit ? String(o.unit) : '',
-      qty: round3(o.qty), shipped: round3(o.shipped),
-      memo: o.memo ? String(o.memo) : '',
-      createdAt: o.createdAt || '', updatedAt: o.updatedAt || ''
+
+  /* 지점별 단가 */
+  out.prices = Array.isArray(s.prices)
+    ? s.prices.filter((p) => p && p.branchId && p.itemId).map((p) => ({
+      branchId: str(p.branchId), itemId: str(p.itemId), price: Number(p.price) || 0
     }))
     : [];
+
+  /* 납품 기록 (구버전 orders → entries) */
+  out.entries = Array.isArray(s.entries)
+    ? s.entries.filter((e) => e && e.date && e.branchId && e.itemId && Number(e.qty) > 0).map((e) => ({
+      id: str(e.id) || uid(), date: str(e.date).slice(0, 10),
+      branchId: str(e.branchId), itemId: str(e.itemId),
+      qty: round3(e.qty), memo: str(e.memo), done: !!e.done,
+      createdAt: str(e.createdAt), updatedAt: str(e.updatedAt)
+    }))
+    : [];
+  if (legacyOrders) {
+    legacyOrders.forEach((o) => {
+      if (!o || !o.date) return;
+      const partnerId = str(o.partnerId);
+      const itemId = str(o.itemId);
+      if (!partnerId || !itemId) return;
+      const qty = Math.max(0, Number(o.qty) || 0);
+      if (!qty) return;
+      const shipped = Math.max(0, Number(o.shipped) || 0);
+      out.entries.push({
+        id: str(o.id) || uid(), date: str(o.date).slice(0, 10),
+        branchId: partnerId, itemId, qty,
+        memo: str(o.memo), done: shipped >= qty - EPS,
+        createdAt: str(o.createdAt), updatedAt: str(o.updatedAt)
+      });
+    });
+  }
+
+  if (s.org && typeof s.org === 'object') {
+    out.org = {
+      name: str(s.org.name), owner: str(s.org.owner), bizNo: str(s.org.bizNo),
+      tel: str(s.org.tel), addr: str(s.org.addr)
+    };
+  }
+
   out.updatedAt = s.updatedAt || new Date().toISOString();
   return out;
 }
@@ -100,29 +174,31 @@ function normalize(s) {
 function loadState() {
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return emptyState();
-    return normalize(JSON.parse(raw));
+    if (raw) return normalize(JSON.parse(raw));
+    const v1 = localStorage.getItem(LS_V1);
+    if (v1) {
+      const migrated = normalize(JSON.parse(v1));
+      try { localStorage.setItem(LS_KEY, JSON.stringify(migrated)); } catch (err) { /* 무시 */ }
+      return migrated;
+    }
   } catch (err) {
     console.warn('저장된 기록을 읽지 못했어요', err);
-    return emptyState();
   }
+  return emptyState();
 }
 
 let state = loadState();
 let selectedDate = todayStr();
-let view = 'list';
-let query = '';
-let onlyPending = false;
-let editingId = null;
-let manageEdit = null;
+let moneyMonth = monthOf(selectedDate);
+let moneyView = 'calendar';
+let activeTab = 'input';
 
-const hasData = (s) => s.partners.length + s.items.length + s.orders.length > 0;
+const hasData = (s) => s.branches.length + s.items.length + s.entries.length > 0;
 
 function writeLocal() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
   catch (err) { console.warn('저장 실패', err); }
 }
-
 function saveState(opts = {}) {
   if (opts.touch !== false) state.updatedAt = new Date().toISOString();
   writeLocal();
@@ -130,32 +206,44 @@ function saveState(opts = {}) {
 }
 
 /* ====== 2. 조회 도우미 ====== */
-const partnerOf = (o) => state.partners.find((p) => p.id === o.partnerId) || null;
-const itemOf = (o) => state.items.find((i) => i.id === o.itemId) || null;
-const partnerNameOf = (o) => { const p = partnerOf(o); return p ? p.name : (o.partnerName || '(삭제된 거래처)'); };
-const itemNameOf = (o) => { const i = itemOf(o); return i ? i.name : (o.itemName || '(삭제된 품목)'); };
-const itemUnitOf = (o) => { const i = itemOf(o); return i ? (i.unit || '') : (o.unit || ''); };
-const effShipped = (o) => clamp(o.shipped, 0, Math.max(0, o.qty));
-function statusOf(o) {
-  const q = Number(o.qty) || 0;
-  const s = effShipped(o);
-  if (q <= 0) return 'none';
-  if (s <= EPS) return 'none';
-  if (s >= q - EPS) return 'done';
-  return 'partial';
+const clientById = (id) => state.clients.find((c) => c.id === id) || null;
+const branchById = (id) => state.branches.find((b) => b.id === id) || null;
+const itemById = (id) => state.items.find((i) => i.id === id) || null;
+const branchName = (id) => { const b = branchById(id); return b ? b.name : '(삭제된 지점)'; };
+const clientNameOfBranch = (branchId) => {
+  const b = branchById(branchId);
+  const c = b && clientById(b.clientId);
+  return c ? c.name : '';
+};
+const itemName = (id) => { const i = itemById(id); return i ? i.name : '(삭제된 품목)'; };
+const itemUnit = (id) => { const i = itemById(id); return i ? (i.unit || '개') : '개'; };
+
+function priceOf(branchId, itemId) {
+  const ov = state.prices.find((p) => p.branchId === branchId && p.itemId === itemId);
+  if (ov && ov.price !== null && ov.price !== undefined) return Number(ov.price) || 0;
+  const it = itemById(itemId);
+  return it && it.price !== null && it.price !== undefined ? (Number(it.price) || 0) : 0;
 }
-const isDone = (o) => statusOf(o) === 'done';
-const isPending = (o) => !isDone(o);
-const dayOrders = (date) => state.orders.filter((o) => o.date === date);
-function sortRows(rows) {
-  return rows.slice().sort((a, b) => {
-    const pa = isPending(a) ? 0 : 1;
-    const pb = isPending(b) ? 0 : 1;
-    if (pa !== pb) return pa - pb;
-    const pn = partnerNameOf(a).localeCompare(partnerNameOf(b), 'ko');
-    if (pn !== 0) return pn;
-    return itemNameOf(a).localeCompare(itemNameOf(b), 'ko');
-  });
+function setPrice(branchId, itemId, price) {
+  const idx = state.prices.findIndex((p) => p.branchId === branchId && p.itemId === itemId);
+  if (price === null || price === '' || !(Number(price) >= 0)) {
+    if (idx >= 0) state.prices.splice(idx, 1);
+    return;
+  }
+  if (idx >= 0) state.prices[idx].price = Number(price);
+  else state.prices.push({ branchId, itemId, price: Number(price) });
+}
+
+const entriesOn = (date) => state.entries.filter((e) => e.date === date);
+const entriesOnDay = (date, branchId) => state.entries.filter((e) => e.date === date && e.branchId === branchId);
+const monthEntries = (month) => state.entries.filter((e) => e.date.startsWith(month));
+function branchOrder(a, b) {
+  const ca = clientNameOfBranch(a), cb = clientNameOfBranch(b);
+  if (ca !== cb) return ca.localeCompare(cb, 'ko');
+  return branchName(a).localeCompare(branchName(b), 'ko');
+}
+function itemOrder(a, b) {
+  return itemName(a).localeCompare(itemName(b), 'ko');
 }
 
 /* ====== 3. 토스트 · 확인 창 ====== */
@@ -168,10 +256,8 @@ function toast(msg, tone = '') {
   toastTimer = setTimeout(() => { el.className = 'toast' + (tone ? ' ' + tone : ''); }, 2400);
 }
 
-let choiceResolve = null;
 function askChoice({ title, message, actions }) {
   return new Promise((resolve) => {
-    choiceResolve = resolve;
     $('#confirmTitle').textContent = title || '확인';
     $('#confirmMessage').textContent = message || '';
     const box = $('#confirmActions');
@@ -186,12 +272,34 @@ function askChoice({ title, message, actions }) {
       box.appendChild(b);
     });
     $('#confirmModal').hidden = false;
+    $('#confirmModal').dataset.resolve = '1';
+    choiceResolve = resolve;
   });
 }
+let choiceResolve = null;
 function closeChoice(value) {
   $('#confirmModal').hidden = true;
   const r = choiceResolve;
   choiceResolve = null;
+  if (r) r(value);
+}
+
+function askText({ title, message, value = '' }) {
+  return new Promise((resolve) => {
+    $('#promptTitle').textContent = title || '입력';
+    $('#promptMessage').textContent = message || '';
+    const input = $('#promptInput');
+    input.value = value;
+    $('#promptModal').hidden = false;
+    setTimeout(() => { input.focus(); input.select(); }, 30);
+    promptResolve = resolve;
+  });
+}
+let promptResolve = null;
+function closePrompt(value) {
+  $('#promptModal').hidden = true;
+  const r = promptResolve;
+  promptResolve = null;
   if (r) r(value);
 }
 
@@ -200,12 +308,8 @@ const cloud = {
   wired: false, user: null, saving: false, dirty: false,
   lastSync: '', error: '', applying: false, pushTimer: null, startedFor: '', retries: 0
 };
-
-function cloudApi() { return window.DeliveryCloud || null; }
-
-function linkFlagKey() {
-  return 'delivery-cloud-linked:' + (cloud.user ? cloud.user.uid : 'none');
-}
+const cloudApi = () => window.DeliveryCloud || null;
+const linkFlagKey = () => 'delivery-cloud-linked:' + (cloud.user ? cloud.user.uid : 'none');
 
 function wireCloud() {
   const api = cloudApi();
@@ -213,20 +317,15 @@ function wireCloud() {
   cloud.wired = true;
   api.onAuth((user) => {
     cloud.user = user || null;
-    if (user) {
-      startCloud();
-    } else {
+    if (user) startCloud();
+    else {
       if (api.unwatch) api.unwatch();
-      cloud.lastSync = '';
-      cloud.error = '';
-      cloud.startedFor = '';
+      cloud.lastSync = ''; cloud.error = ''; cloud.startedFor = '';
     }
-    renderCloudButton();
-    renderCloudPanel();
+    renderCloudButton(); renderCloudPanel();
   });
   if (api.error) cloud.error = api.error;
-  renderCloudButton();
-  renderCloudPanel();
+  renderCloudButton(); renderCloudPanel();
 }
 
 function backupLocal() {
@@ -237,15 +336,12 @@ function applyRemote(remote, message) {
   cloud.applying = true;
   state = normalize(remote);
   writeLocal();
-  editingId = null;
-  resetForm();
   renderAll();
   cloud.applying = false;
   cloud.lastSync = state.updatedAt;
   cloud.dirty = false;
   if (message) toast(message, 'ok');
-  renderCloudButton();
-  renderCloudPanel();
+  renderCloudButton(); renderCloudPanel();
 }
 
 async function startCloud() {
@@ -254,13 +350,11 @@ async function startCloud() {
   const key = linkFlagKey();
   if (cloud.startedFor === key) return;
   cloud.startedFor = key;
-  renderCloudButton();
-  renderCloudPanel();
+  renderCloudButton(); renderCloudPanel();
   try {
     const data = await api.read();
     const remote = data && data.state ? normalize(data.state) : null;
     const localHas = hasData(state);
-    let decided = true;
 
     if (!remote) {
       if (localHas) await pushCloud();
@@ -277,20 +371,17 @@ async function startCloud() {
         ]
       });
       if (answer === 'pull') { backupLocal(); applyRemote(remote, '☁️ 클라우드 내용으로 맞췄어요'); }
-      else if (answer === 'push') { await pushCloud(); }
-      else decided = false;
+      else if (answer === 'push') await pushCloud();
     } else if (remote.updatedAt && remote.updatedAt > state.updatedAt) {
       applyRemote(remote, '☁️ 다른 기기의 기록을 불러왔어요');
     } else if (state.updatedAt > (remote.updatedAt || '')) {
       await pushCloud();
     }
 
-    if (decided) { try { localStorage.setItem(key, '1'); } catch (err) { /* 무시 */ } }
-    cloud.retries = 0;
-    cloud.error = '';
+    if (localHas) { try { localStorage.setItem(key, '1'); } catch (err) { /* 무시 */ } }
+    cloud.retries = 0; cloud.error = '';
     if (!cloud.lastSync) cloud.lastSync = state.updatedAt;
-    renderCloudButton();
-    renderCloudPanel();
+    renderCloudButton(); renderCloudPanel();
 
     if (cloud.user) {
       api.watch((data2) => {
@@ -303,8 +394,7 @@ async function startCloud() {
   } catch (err) {
     cloud.error = (err && err.code) || 'read_error';
     cloud.startedFor = '';
-    renderCloudButton();
-    renderCloudPanel();
+    renderCloudButton(); renderCloudPanel();
     if (cloud.retries < 3) {
       cloud.retries += 1;
       setTimeout(() => { if (cloud.user) startCloud(); }, 4000 * cloud.retries);
@@ -321,14 +411,12 @@ async function pushCloud() {
   try {
     await api.write(state);
     cloud.lastSync = state.updatedAt;
-    cloud.error = '';
-    cloud.dirty = false;
+    cloud.error = ''; cloud.dirty = false;
   } catch (err) {
     cloud.error = (err && err.code) || 'write_error';
   }
   cloud.saving = false;
-  renderCloudButton();
-  renderCloudPanel();
+  renderCloudButton(); renderCloudPanel();
 }
 
 function schedulePush() {
@@ -342,15 +430,10 @@ function schedulePush() {
 function renderCloudButton() {
   const btn = $('#cloudBtn');
   if (!btn) return;
-  const label = $('.cloud-label', btn);
-  const ico = $('.cloud-ico', btn);
-  const dot = $('.cloud-dot', btn);
-  let cls = 'is-idle';
-  let text = '로그인';
-  let icon = '🔐';
+  const label = $('.cloud-label', btn), ico = $('.cloud-ico', btn), dot = $('.cloud-dot', btn);
+  let cls = 'is-idle', text = '로그인', icon = '🔐';
   if (cloud.user) {
-    icon = '☁️';
-    text = '동기화';
+    icon = '☁️'; text = '동기화';
     if (cloud.error) cls = 'is-warn';
     else if (cloud.saving || cloud.dirty) cls = 'is-saving';
     else cls = 'is-ok';
@@ -371,13 +454,11 @@ function renderCloudPanel() {
     box.innerHTML = `
       <p style="margin:0 0 8px">Google 로그인하면 이 폰·PC·노트북의 납품 기록이 실시간으로 같아져요.<br>
       기록은 본인 계정에서만 열립니다.</p>
-      <div class="btn-row">
-        <button class="primary-btn sm" type="button" data-cloud="signin">🔐 Google 로그인</button>
-      </div>
+      <div class="btn-row"><button class="primary-btn sm" type="button" data-cloud="signin">🔐 Google 로그인</button></div>
       ${api && api.error ? `<p class="hint">연결 오류: ${esc(api.error)}</p>` : ''}`;
     return;
   }
-  const name = (cloud.user.displayName || 'Google 계정');
+  const name = cloud.user.displayName || 'Google 계정';
   const last = cloud.lastSync ? new Date(cloud.lastSync) : null;
   const lastTxt = last ? `${last.getFullYear()}. ${last.getMonth() + 1}. ${last.getDate()}. ${pad2(last.getHours())}:${pad2(last.getMinutes())}` : '아직 없음';
   box.innerHTML = `
@@ -438,578 +519,688 @@ function bindCloudPanel() {
   });
 }
 
-/* ====== 5. 렌더 ====== */
-function renderDate() {
+/* ====== 5. 탭 전환 ====== */
+function setTab(tab) {
+  if (SIMPLE && tab !== 'input') tab = 'input';
+  activeTab = tab;
+  $$('.tab').forEach((t) => {
+    const on = t.dataset.tab === tab;
+    t.classList.toggle('is-active', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  $$('.tab-panel').forEach((p) => p.classList.toggle('is-active', p.id === 'panel-' + tab));
+  if (tab === 'money') renderMoney();
+  if (tab === 'settings') renderSettings();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/* ====== 6. 1번 화면 · 일일 입력 ====== */
+function renderDateRow() {
   const picker = $('#datePicker');
   if (picker.value !== selectedDate) picker.value = selectedDate;
-  const rel = relLabel(selectedDate);
-  $('#dateLabel').innerHTML = `${esc(longDate(selectedDate))} · <span class="rel">${esc(rel)}</span>`;
+  $('#dateLabel').innerHTML = `${esc(longDate(selectedDate))} · <span class="rel">${esc(relLabel(selectedDate))}</span>`;
   $('#todayBtn').hidden = selectedDate === todayStr();
+
+  const dates = new Set(monthEntries(monthOf(selectedDate)).map((e) => e.date));
+  $('#monthDoneHint').textContent = dates.size ? `이번 달 ${dates.size}일 입력됨` : '';
 }
 
-function renderStats() {
-  const rows = dayOrders(selectedDate);
-  const count = rows.length;
-  const qty = rows.reduce((a, o) => a + Math.max(0, Number(o.qty) || 0), 0);
-  const shipped = rows.reduce((a, o) => a + effShipped(o), 0);
-  const pending = rows.filter(isPending).length;
-  const partial = rows.filter((o) => statusOf(o) === 'partial').length;
-  const done = rows.filter(isDone).length;
-  const partners = new Set(rows.map((o) => partnerNameOf(o))).size;
-  const rate = qty > 0 ? Math.round((shipped / qty) * 100) : 0;
-
-  const cards = [
-    {
-      k: '📋 주문 건수', v: `${fmtNum(count)}<small>건</small>`,
-      s: `배송완료 ${fmtNum(done)}건 · 미완료 ${fmtNum(pending)}건`, cls: ''
-    },
-    {
-      k: '🧾 총 주문수량', v: fmtNum(qty), s: `거래처 ${fmtNum(partners)}곳`, cls: ''
-    },
-    {
-      k: '🚚 총 배송수량', v: fmtNum(shipped),
-      s: `배송률 ${rate}%`,
-      cls: rate >= 100 && qty > 0 ? 'is-good' : '',
-      bar: qty > 0 ? Math.min(100, Math.round((shipped / qty) * 100)) : 0
-    },
-    {
-      k: '⏳ 미배송', v: `${fmtNum(pending)}<small>건</small>`,
-      s: !count ? '등록된 주문 없음'
-        : pending === 0 ? '모두 배송완료'
-        : partial ? `그중 부분배송 ${fmtNum(partial)}건` : '아직 출고 전',
-      cls: pending > 0 ? 'is-warn' : ''
-    }
-  ];
-
-  $('#stats').innerHTML = cards.map((c) => `
-    <div class="stat ${c.cls}">
-      <p class="k">${c.k}</p>
-      <p class="v">${c.v}</p>
-      <p class="s">${esc(c.s)}</p>
-      ${c.bar !== undefined ? `<div class="bar"><i style="width:${c.bar}%"></i></div>` : ''}
-    </div>`).join('');
-}
-
-function renderCarry() {
-  const bar = $('#carryBar');
-  const prev = state.orders.filter((o) => o.date < selectedDate && isPending(o));
-  if (!prev.length) { bar.hidden = true; return; }
-  const dates = new Set(prev.map((o) => o.date)).size;
-  bar.hidden = false;
-  bar.innerHTML = `
-    <span>🔁 이전 날짜 미배송 <strong>${fmtNum(prev.length)}건</strong>이 남아 있어요${dates > 1 ? ` (${dates}일치)` : ''}</span>
-    <button type="button" id="carryViewBtn">${view === 'carry' ? '← 목록으로' : '보기'}</button>`;
-}
-
-function renderView() {
-  const body = $('#viewBody');
-  if (view === 'list') body.innerHTML = renderList();
-  else if (view === 'partner') body.innerHTML = renderAggregate('partner');
-  else if (view === 'item') body.innerHTML = renderAggregate('item');
-  else body.innerHTML = renderCarryList();
-}
-
-function emptyBlock(icon, title, sub, btn) {
-  return `<div class="empty"><span class="big">${icon}</span><p><strong>${esc(title)}</strong></p>
-    ${sub ? `<p>${esc(sub)}</p>` : ''}
-    ${btn ? `<button type="button" class="primary-btn" id="emptyAction">${esc(btn)}</button>` : ''}</div>`;
-}
-
-function renderList() {
-  let rows = dayOrders(selectedDate);
-  const total = rows.length;
-  if (query) {
-    const q = norm(query);
-    rows = rows.filter((o) => norm(partnerNameOf(o)).includes(q)
-      || norm(itemNameOf(o)).includes(q) || norm(o.memo).includes(q));
-  }
-  if (onlyPending) rows = rows.filter(isPending);
-  rows = sortRows(rows);
-
-  if (!state.partners.length && !state.items.length) {
-    return emptyBlock('🚚', '먼저 거래처와 품목을 등록해 주세요',
-      '한 번만 등록해 두면 다음부터는 버튼으로 빠르게 입력할 수 있어요.', '⚙️ 거래처·품목 등록');
-  }
-  if (!total) {
-    return emptyBlock('📭', '이 날짜에 등록된 납품이 없어요',
-      '왼쪽 입력칸에서 거래처·품목·수량을 골라 추가해 보세요.', null);
-  }
-  if (!rows.length) {
-    return emptyBlock('🔍', onlyPending ? '미완료 납품이 없어요 (모두 배송완료)' : '검색 결과가 없어요',
-      onlyPending ? '이 날짜는 전부 배송완료 상태예요.' : '다른 검색어로 찾아보세요.', null);
-  }
-  return rows.map((o) => orderRowHtml(o)).join('')
-    + `<p class="agg-note">표시 ${fmtNum(rows.length)}건 / 전체 ${fmtNum(total)}건 · 수량 칸을 직접 고치거나 − ＋ 로 출고 수량을 조절할 수 있어요.</p>`;
-}
-
-function orderRowHtml(o, opts = {}) {
-  const st = statusOf(o);
-  const unit = itemUnitOf(o);
-  const remain = Math.max(0, round3(o.qty - effShipped(o)));
-  const remainBit = st === 'partial' ? ` · 남은 ${fmtNum(remain)}${unit ? ' ' + esc(unit) : ''}` : '';
-  const dateBit = opts.showDate
-    ? `<p class="order-meta">📅 ${esc(o.date)} (${WD[dateObj(o.date).getDay()]})</p>` : '';
-  return `
-  <article class="order ${st === 'done' ? 'is-done' : ''} ${o.id === editingId ? 'is-editing' : ''}" data-id="${esc(o.id)}">
-    <div class="order-info">
-      <div class="order-top">
-        <span class="order-partner">${esc(partnerNameOf(o))}</span>
-        <span class="badge ${st}">${STATUS_LABEL[st]}</span>
-      </div>
-      <div class="order-item"><b>${esc(itemNameOf(o))}</b> · 주문 ${fmtNum(o.qty)}${unit ? ' ' + esc(unit) : ''}${remainBit}</div>
-      ${o.memo ? `<p class="order-memo">💬 ${esc(o.memo)}</p>` : ''}
-      ${dateBit}
-    </div>
-    <div class="order-actions">
-      <div class="stepper">
-        <button class="step-btn" type="button" data-act="dec" aria-label="출고 수량 1 줄이기">−</button>
-        <input type="number" step="any" min="0" value="${esc(fmtInput(effShipped(o)))}" data-act="ship" aria-label="출고 수량">
-        <span class="of">/ ${fmtNum(o.qty)}${unit ? ' ' + esc(unit) : ''}</span>
-        <button class="step-btn" type="button" data-act="inc" aria-label="출고 수량 1 늘리기">＋</button>
-      </div>
-      <button class="mini-btn ${st === 'done' ? 'undo' : 'primary'}" type="button" data-act="full">${st === 'done' ? '↩️ 되돌리기' : '✅ 배송완료'}</button>
-      ${opts.carry ? '<button class="mini-btn" type="button" data-act="move">↪ 이 날짜로</button>' : ''}
-      <button class="mini-btn" type="button" data-act="edit">수정</button>
-      <button class="mini-btn danger" type="button" data-act="del">삭제</button>
-    </div>
-  </article>`;
-}
-
-function renderAggregate(kind) {
-  const rows = dayOrders(selectedDate);
-  if (!rows.length) {
-    return emptyBlock('📊', '집계할 납품이 없어요', '이 날짜에 납품을 등록하면 거래처별·품목별로 모아 보여 드려요.', null);
-  }
-  const map = new Map();
-  rows.forEach((o) => {
-    const name = kind === 'partner' ? partnerNameOf(o) : itemNameOf(o);
-    const unit = kind === 'item' ? itemUnitOf(o) : '';
-    const key = name + '|' + unit;
-    if (!map.has(key)) map.set(key, { name, unit, count: 0, qty: 0, shipped: 0, pending: 0 });
-    const g = map.get(key);
-    g.count += 1;
-    g.qty += Math.max(0, Number(o.qty) || 0);
-    g.shipped += effShipped(o);
-    if (isPending(o)) g.pending += 1;
+function renderBranchControls() {
+  const sel = $('#branchSelect');
+  const prev = sel.value;
+  const list = state.branches.slice().sort((a, b) => a.name.localeCompare(b.name, 'ko') >= 0 ? 1 : -1);
+  const groups = {};
+  state.branches.forEach((b) => {
+    const c = clientNameOfBranch(b.id) || '거래처';
+    (groups[c] = groups[c] || []).push(b);
   });
-  const list = [...map.values()].sort((a, b) => b.qty - a.qty);
-  const tQty = list.reduce((a, g) => a + g.qty, 0);
-  const tShip = list.reduce((a, g) => a + g.shipped, 0);
-  const tCount = list.reduce((a, g) => a + g.count, 0);
-  const tPend = list.reduce((a, g) => a + g.pending, 0);
+  sel.innerHTML = '<option value="">지점 선택</option>'
+    + Object.keys(groups).sort((a, b) => a.localeCompare(b, 'ko')).map((c) => {
+      const opts = groups[c].sort((x, y) => x.name.localeCompare(y.name, 'ko'))
+        .map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
+      return `<optgroup label="${esc(c)}">${opts}</optgroup>`;
+    }).join('');
+  if (prev && state.branches.some((b) => b.id === prev)) sel.value = prev;
 
-  const head = kind === 'partner'
-    ? '<tr><th>거래처</th><th>건수</th><th>주문수량</th><th>배송수량</th><th>미완료</th></tr>'
-    : '<tr><th>품목</th><th>단위</th><th>건수</th><th>주문수량</th><th>배송수량</th><th>미완료</th></tr>';
+  // 최근 사용 순 지점 칩
+  const since = addDays(todayStr(), -45);
+  const countOf = (id) => state.entries.filter((e) => e.date >= since && e.branchId === id).length;
+  const chips = state.branches.slice()
+    .sort((a, b) => countOf(b.id) - countOf(a.id) || a.name.localeCompare(b.name, 'ko'))
+    .slice(0, 8);
+  $('#branchChips').innerHTML = chips.map((b) => `
+    <button type="button" class="chip ${b.id === sel.value ? 'is-active' : ''}" data-branch="${esc(b.id)}">${esc(b.name)}</button>`).join('');
 
-  const bodyRows = list.map((g) => {
-    const pendCell = g.pending
-      ? `<td class="num pending-cell">${fmtNum(g.pending)}</td>`
-      : '<td class="num zero">0</td>';
-    if (kind === 'partner') {
-      return `<tr><td class="name">${esc(g.name)}</td><td class="num">${fmtNum(g.count)}</td>
-        <td class="num">${fmtNum(g.qty)}</td><td class="num">${fmtNum(g.shipped)}</td>${pendCell}</tr>`;
-    }
-    return `<tr><td class="name">${esc(g.name)}</td><td>${esc(g.unit || '-')}</td><td class="num">${fmtNum(g.count)}</td>
-      <td class="num">${fmtNum(g.qty)}</td><td class="num">${fmtNum(g.shipped)}</td>${pendCell}</tr>`;
+  $('#setupHint').hidden = !(state.branches.length === 0 || state.items.length === 0);
+}
+
+function renderBulkGrid() {
+  const branchId = $('#branchSelect').value;
+  const box = $('#bulkGrid');
+  if (!state.items.length) {
+    box.innerHTML = '<p class="empty-line">등록된 품목이 없어요. ⚙️ 단가·관리에서 품목을 먼저 등록해 주세요.</p>';
+    $('#bulkTotalQty').textContent = '0';
+    return;
+  }
+  const items = state.items.slice().sort(itemOrder);
+  const day = entriesOnDay(selectedDate, branchId);
+  const qtyMap = new Map();
+  day.forEach((e) => qtyMap.set(e.itemId, (Number(e.qty) || 0) + (qtyMap.get(e.itemId) || 0)));
+
+  box.innerHTML = items.map((it) => {
+    const q = qtyMap.get(it.id) || 0;
+    return `<label class="gi-row ${q > 0 ? 'is-filled' : ''}">
+      <span class="gi-name">${esc(it.name)}${it.unit && it.unit !== '개' ? `<small>${esc(it.unit)}</small>` : ''}</span>
+      <input type="number" min="0" step="1" inputmode="numeric" placeholder="0"
+        data-item="${esc(it.id)}" aria-label="${esc(it.name)} 수량" value="${q > 0 ? fmtInput(q) : ''}">
+    </label>`;
   }).join('');
-
-  const foot = kind === 'partner'
-    ? `<tr><td>합계</td><td class="num">${fmtNum(tCount)}</td><td class="num">${fmtNum(tQty)}</td>
-       <td class="num">${fmtNum(tShip)}</td><td class="num">${fmtNum(tPend)}</td></tr>`
-    : `<tr><td>합계</td><td></td><td class="num">${fmtNum(tCount)}</td><td class="num">${fmtNum(tQty)}</td>
-       <td class="num">${fmtNum(tShip)}</td><td class="num">${fmtNum(tPend)}</td></tr>`;
-
-  return `<div class="agg-wrap"><table class="agg-table"><thead>${head}</thead><tbody>${bodyRows}</tbody><tfoot>${foot}</tfoot></table></div>
-    <p class="agg-note">${kind === 'partner' ? '거래처' : '품목'}별 · ${esc(longDate(selectedDate))} 기준 · 수량이 많은 순</p>`;
+  updateBulkTotal();
+  // 메모·완료 상태 (그 날짜·지점 공통)
+  const anyEntry = day[0];
+  $('#dayMemo').value = anyEntry ? (anyEntry.memo || '') : '';
+  $('#dayDone').checked = anyEntry ? !!anyEntry.done : false;
 }
 
-function renderCarryList() {
-  const rows = state.orders.filter((o) => o.date < selectedDate && isPending(o))
-    .sort((a, b) => a.date.localeCompare(b.date) || partnerNameOf(a).localeCompare(partnerNameOf(b), 'ko'));
-  if (!rows.length) return emptyBlock('✅', '밀린 미배송이 없어요', '이 날짜 이전 기록은 모두 배송완료 상태예요.', null);
-  let html = '';
-  let lastDate = '';
-  rows.forEach((o) => {
-    if (o.date !== lastDate) {
-      lastDate = o.date;
-      html += `<span class="group-date">📅 ${esc(o.date)} (${WD[dateObj(o.date).getDay()]})</span>`;
-    }
-    html += orderRowHtml(o, { carry: true, showDate: false });
+function updateBulkTotal() {
+  let total = 0;
+  $$('#bulkGrid input[data-item]').forEach((inp) => {
+    const v = Number(inp.value) || 0;
+    total += v;
+    inp.closest('.gi-row').classList.toggle('is-filled', v > 0);
   });
-  return html + `<p class="agg-note">이전 날짜의 미배송·부분배송만 모았어요. '↪ 이 날짜로'를 누르면 선택한 날짜로 옮겨요.</p>`;
+  $('#bulkTotalQty').textContent = fmtNum(total);
 }
 
-function renderChips() {
-  const since = addDays(todayStr(), -60);
-  const countOf = (kind, id) => state.orders.filter((o) => o.date >= since
-    && (kind === 'partner' ? o.partnerId === id : o.itemId === id)).length;
-
-  const pSel = $('#partnerSelect').value;
-  const partners = state.partners.slice()
-    .sort((a, b) => countOf('partner', b.id) - countOf('partner', a.id) || a.name.localeCompare(b.name, 'ko'))
-    .slice(0, 8);
-  $('#partnerChips').innerHTML = partners.map((p) => `
-    <button type="button" class="chip ${p.id === pSel ? 'is-active' : ''}" data-partner="${esc(p.id)}">${esc(p.name)}</button>`).join('');
-
-  const iSel = $('#itemSelect').value;
-  const items = state.items.slice()
-    .sort((a, b) => countOf('item', b.id) - countOf('item', a.id) || a.name.localeCompare(b.name, 'ko'))
-    .slice(0, 8);
-  $('#itemChips').innerHTML = items.map((i) => `
-    <button type="button" class="chip ${i.id === iSel ? 'is-active' : ''}" data-item="${esc(i.id)}">${esc(i.name)}</button>`).join('');
-}
-
-function renderForm() {
-  const pSel = $('#partnerSelect');
-  const iSel = $('#itemSelect');
-  const pPrev = pSel.value;
-  const iPrev = iSel.value;
-  pSel.innerHTML = '<option value="">거래처 선택</option>'
-    + state.partners.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
-  iSel.innerHTML = '<option value="">품목 선택</option>'
-    + state.items.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}${i.unit ? ' (' + esc(i.unit) + ')' : ''}</option>`).join('');
-  if (pPrev && state.partners.some((p) => p.id === pPrev)) pSel.value = pPrev;
-  if (iPrev && state.items.some((i) => i.id === iPrev)) iSel.value = iPrev;
-
-  $('#setupHint').hidden = !(state.partners.length === 0 || state.items.length === 0);
-  renderChips();
-  syncFormUnits();
-}
-
-function renderAll() {
-  renderDate();
-  renderStats();
-  renderCarry();
-  renderForm();
-  renderView();
-  renderCloudButton();
-  renderCloudPanel();
-  renderManage();
-}
-
-/* ====== 6. 입력 폼 ====== */
-function syncFormUnits() {
-  const it = state.items.find((i) => i.id === $('#itemSelect').value);
-  const unit = it && it.unit ? it.unit : '—';
-  $('#orderUnitLine').textContent = '단위: ' + unit;
-  $('#shipUnitLine').textContent = '단위: ' + unit;
-  const hint = $('#priceHint');
-  if (it && it.price !== null && it.price !== undefined && Number(it.price) > 0) {
-    const qty = Number($('#qtyOrdered').value) || 0;
-    hint.hidden = false;
-    hint.textContent = `단가 ${fmtWon(it.price)} · 예상 ${fmtWon(Number(it.price) * qty)}`;
-  } else {
-    hint.hidden = true;
+function renderDayList() {
+  const rows = entriesOn(selectedDate);
+  const box = $('#dayList');
+  $('#dayListHint').textContent = rows.length
+    ? `${new Set(rows.map((r) => r.branchId)).size}개 지점 · ${fmtNum(rows.reduce((a, r) => a + (Number(r.qty) || 0), 0))}개`
+    : '';
+  if (!rows.length) {
+    box.innerHTML = `<div class="empty"><span class="big">📭</span>
+      <p><strong>이 날짜에 입력된 수량이 없어요</strong></p>
+      <p>위에서 지점을 고르고 품목 수량만 입력해 주세요.</p></div>`;
+    return;
   }
-  syncStatusSeg();
+  const byBranch = new Map();
+  rows.forEach((r) => {
+    if (!byBranch.has(r.branchId)) byBranch.set(r.branchId, []);
+    byBranch.get(r.branchId).push(r);
+  });
+  const ids = [...byBranch.keys()].sort(branchOrder);
+  box.innerHTML = ids.map((bid) => {
+    const list = byBranch.get(bid).sort((a, b) => itemName(a.itemId).localeCompare(itemName(b.itemId), 'ko'));
+    const qty = list.reduce((a, r) => a + (Number(r.qty) || 0), 0);
+    const done = list.every((r) => r.done);
+    const memo = list.find((r) => r.memo) ? list.find((r) => r.memo).memo : '';
+    return `<div class="dl-branch" data-branch="${esc(bid)}">
+      <div class="dl-head">
+        <span class="dl-name">${esc(branchName(bid))}</span>
+        <span class="dl-meta">${done ? '✅ 배송완료' : '🚚 미완료'} · ${fmtNum(qty)}개</span>
+      </div>
+      <div class="dl-items">${list.map((r) => `<span class="dl-item">${esc(itemName(r.itemId))} <b>${fmtNum(r.qty)}</b>${esc(itemUnit(r.itemId) === '개' ? '' : itemUnit(r.itemId))}</span>`).join('')}</div>
+      ${memo ? `<p class="dl-memo">💬 ${esc(memo)}</p>` : ''}
+      <div class="dl-actions no-print">
+        <button class="mini-btn" type="button" data-act="edit" data-branch="${esc(bid)}">✏️ 불러와 고치기</button>
+        <button class="mini-btn primary" type="button" data-act="done" data-branch="${esc(bid)}">${done ? '↩️ 완료 취소' : '✅ 배송완료'}</button>
+        <button class="mini-btn danger" type="button" data-act="del" data-branch="${esc(bid)}">삭제</button>
+      </div>
+    </div>`;
+  }).join('');
 }
 
-function syncStatusSeg() {
-  const qty = Number($('#qtyOrdered').value) || 0;
-  const s = Number($('#qtyShipped').value) || 0;
-  const st = (() => {
-    if (qty <= 0) return 'none';
-    if (s <= EPS) return 'none';
-    if (s >= qty - EPS) return 'done';
-    return 'partial';
-  })();
-  $$('#statusSeg button').forEach((b) => b.classList.toggle('is-active', b.dataset.status === st));
-}
-
-function clampShipToQty() {
-  const qty = Number($('#qtyOrdered').value) || 0;
-  const sIn = $('#qtyShipped');
-  let s = Number(sIn.value) || 0;
-  if (s > qty) sIn.value = fmtInput(qty);
-}
-
-function resetForm(opts = {}) {
-  const keep = opts.keep !== false;
-  if (!keep) {
-    $('#partnerSelect').value = '';
-    $('#itemSelect').value = '';
-  }
-  $('#qtyOrdered').value = '1';
-  $('#qtyShipped').value = '0';
-  $('#memoInput').value = '';
-  editingId = null;
-  $('#editBanner').hidden = true;
-  $('#submitBtn').textContent = '추가하기';
-  $('#formTitle').textContent = '➕ 납품 등록';
-  syncFormUnits();
-}
-
-function loadForm(id) {
-  const o = state.orders.find((x) => x.id === id);
-  if (!o) return;
-  editingId = id;
-  $('#partnerSelect').value = o.partnerId;
-  if (!$('#partnerSelect').value && o.partnerName) {
-    // 삭제된 거래처: 목록에 없으므로 안내만
-    toast('삭제된 거래처예요. 다시 골라 주세요.', 'warn');
-  }
-  $('#itemSelect').value = o.itemId;
-  $('#qtyOrdered').value = fmtInput(o.qty);
-  $('#qtyShipped').value = fmtInput(effShipped(o));
-  $('#memoInput').value = o.memo || '';
-  $('#editBanner').hidden = false;
-  $('#editBanner').firstChild.textContent = `✏️ ${o.date} 기록 수정 중 `;
-  $('#submitBtn').textContent = '변경 저장';
-  $('#formTitle').textContent = '✏️ 납품 수정';
-  expandForm(true);
-  syncFormUnits();
-  renderView();
-  $('#entryCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-function expandForm(open) {
-  const form = $('#entryForm');
-  const btn = $('#formToggle');
-  if (open) { form.hidden = false; btn.textContent = '접기'; btn.setAttribute('aria-expanded', 'true'); }
-  else { form.hidden = true; btn.textContent = '펼치기'; btn.setAttribute('aria-expanded', 'false'); }
-}
-
-/* ====== 7. 목록 조작 ====== */
-function setShipped(id, value) {
-  const o = state.orders.find((x) => x.id === id);
-  if (!o) return;
-  o.shipped = clamp(round3(value), 0, Math.max(0, o.qty));
-  o.updatedAt = new Date().toISOString();
-  saveState();
-  renderAll();
-}
-
-function bindListActions() {
-  const body = $('#viewBody');
-
-  body.addEventListener('click', async (e) => {
+function bindDayList() {
+  $('#dayList').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-act]');
     if (!btn) return;
-    const row = btn.closest('[data-id]');
-    if (!row) return;
-    const id = row.dataset.id;
+    const bid = btn.dataset.branch;
     const act = btn.dataset.act;
-    const o = state.orders.find((x) => x.id === id);
-    if (!o) return;
+    const list = entriesOnDay(selectedDate, bid);
+    if (!list.length) return;
 
-    if (act === 'dec') setShipped(id, effShipped(o) - 1);
-    else if (act === 'inc') setShipped(id, effShipped(o) + 1);
-    else if (act === 'full') setShipped(id, isDone(o) ? 0 : o.qty);
-    else if (act === 'edit') loadForm(id);
-    else if (act === 'move') {
-      o.date = selectedDate;
-      o.updatedAt = new Date().toISOString();
+    if (act === 'edit') {
+      $('#branchSelect').value = bid;
+      renderBranchControls();
+      renderBulkGrid();
+      $('#entryCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (act === 'done') {
+      const done = !list.every((r) => r.done);
+      list.forEach((r) => { r.done = done; r.updatedAt = new Date().toISOString(); });
       saveState();
-      renderAll();
-      toast('이 날짜로 옮겼어요', 'ok');
-    } else if (act === 'del') {
+      renderDayList();
+      toast(done ? '배송완료로 표시했어요' : '완료를 취소했어요', 'ok');
+      return;
+    }
+    if (act === 'del') {
       const answer = await askChoice({
-        title: '이 납품을 삭제할까요?',
-        message: `${partnerNameOf(o)} · ${itemNameOf(o)} · ${fmtNum(o.qty)}${itemUnitOf(o) ? ' ' + itemUnitOf(o) : ''}\n삭제하면 되돌릴 수 없어요.`,
+        title: '이 지점 입력을 지울까요?',
+        message: `${branchName(bid)} · ${list.length}개 품목\n${selectedDate} 기록을 지웁니다. 되돌릴 수 없어요.`,
         actions: [{ label: '삭제', value: 'ok', style: 'danger' }, { label: '취소', value: null }]
       });
       if (answer !== 'ok') return;
-      state.orders = state.orders.filter((x) => x.id !== id);
-      if (editingId === id) resetForm();
+      state.entries = state.entries.filter((r) => !(r.date === selectedDate && r.branchId === bid));
       saveState();
-      renderAll();
+      renderInputTab();
       toast('삭제했어요');
     }
   });
+}
 
-  body.addEventListener('change', (e) => {
-    const input = e.target.closest('input[data-act="ship"]');
-    if (!input) return;
-    const row = input.closest('[data-id]');
-    if (!row) return;
-    setShipped(row.dataset.id, Number(input.value) || 0);
+function saveDayEntry() {
+  const branchId = $('#branchSelect').value;
+  if (!branchId) { toast('지점을 먼저 골라 주세요', 'warn'); $('#branchSelect').focus(); return; }
+  const memo = $('#dayMemo').value.trim().slice(0, 60);
+  const done = $('#dayDone').checked;
+  const now = new Date().toISOString();
+
+  const wanted = [];
+  $$('#bulkGrid input[data-item]').forEach((inp) => {
+    const qty = round3(Number(inp.value) || 0);
+    if (qty > 0) wanted.push({ itemId: inp.dataset.item, qty });
   });
 
-  body.addEventListener('click', (e) => {
-    if (e.target.id === 'emptyAction') { openManage(); }
+  const before = state.entries.length;
+  state.entries = state.entries.filter((e) => !(e.date === selectedDate && e.branchId === branchId));
+  const removed = before - state.entries.length;
+
+  if (!wanted.length) {
+    if (removed) { saveState(); renderInputTab(); toast('수량이 없어 이 날 기록을 지웠어요'); }
+    else toast('저장할 수량이 없어요', 'warn');
+    return;
+  }
+  wanted.forEach((w) => {
+    state.entries.push({
+      id: uid(), date: selectedDate, branchId, itemId: w.itemId,
+      qty: w.qty, memo, done, createdAt: now, updatedAt: now
+    });
+  });
+  saveState();
+  renderInputTab();
+  toast(`${branchName(branchId)} · ${fmtNum(wanted.reduce((a, w) => a + w.qty, 0))}개 저장했어요`, 'ok');
+}
+
+function renderInputTab() {
+  renderDateRow();
+  renderBranchControls();
+  renderBulkGrid();
+  renderDayList();
+}
+
+function bindInput() {
+  $('#datePicker').addEventListener('change', (e) => {
+    const v = e.target.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    selectedDate = v;
+    moneyMonth = monthOf(v);
+    renderInputTab();
+  });
+  $('#prevDay').addEventListener('click', () => { selectedDate = addDays(selectedDate, -1); moneyMonth = monthOf(selectedDate); renderInputTab(); });
+  $('#nextDay').addEventListener('click', () => { selectedDate = addDays(selectedDate, 1); moneyMonth = monthOf(selectedDate); renderInputTab(); });
+  $('#todayBtn').addEventListener('click', () => { selectedDate = todayStr(); moneyMonth = monthOf(selectedDate); renderInputTab(); });
+
+  $('#branchSelect').addEventListener('change', () => { renderBranchControls(); renderBulkGrid(); });
+  $('#branchChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-branch]');
+    if (!chip) return;
+    $('#branchSelect').value = chip.dataset.branch;
+    renderBranchControls();
+    renderBulkGrid();
+    const first = $('#bulkGrid input[data-item]');
+    if (first) first.focus();
+  });
+
+  $('#bulkGrid').addEventListener('input', updateBulkTotal);
+  $('#clearGrid').addEventListener('click', () => {
+    $$('#bulkGrid input[data-item]').forEach((i) => { i.value = ''; });
+    updateBulkTotal();
+  });
+  $('#saveEntry').addEventListener('click', saveDayEntry);
+
+  $('#entryCard').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches('input[data-item], #dayMemo')) {
+      e.preventDefault();
+      saveDayEntry();
+    }
+  });
+
+  $('#openSetup').addEventListener('click', () => {
+    if (SIMPLE) { toast('관리 화면은 전체 보기에서 열 수 있어요'); return; }
+    setTab('settings');
+  });
+  $('#quickBranch').addEventListener('click', async () => {
+    if (!SIMPLE) { setTab('settings'); setTimeout(() => $('#branchName').focus(), 60); return; }
+    await quickAddBranch();
   });
 }
 
-/* ====== 8. 관리 모달 ====== */
-function openManage(section) {
-  $('#manageModal').hidden = false;
-  renderManage();
-  if (section === 'cloud') {
-    setTimeout(() => {
-      const el = $('#cloudPanel');
-      if (el) el.scrollIntoView({ block: 'center' });
-    }, 30);
-  }
-  if (section !== 'cloud') {
-    setTimeout(() => { const el = $('#partnerName'); if (el) el.focus(); }, 30);
-  }
+async function quickAddBranch() {
+  const name = await askText({ title: '지점 추가', message: '지점(거래처) 이름을 적어 주세요', value: '' });
+  if (!name || !name.trim()) return;
+  const clientId = state.clients[0] ? state.clients[0].id : (() => {
+    const c = { id: uid(), name: '내 거래처', memo: '', createdAt: new Date().toISOString() };
+    state.clients.push(c); return c.id;
+  })();
+  state.branches.push({ id: uid(), clientId, name: name.trim(), memo: '', createdAt: new Date().toISOString() });
+  saveState();
+  renderInputTab();
+  toast('지점을 추가했어요', 'ok');
 }
-function closeManage() { $('#manageModal').hidden = true; manageEdit = null; }
 
-function renderManage() {
-  if ($('#manageModal').hidden) return;
-  $('#partnerCount').textContent = state.partners.length;
-  $('#itemCount').textContent = state.items.length;
-  renderPartnerList();
+/* ====== 7. 2번 화면 · 금액·내역서 ====== */
+function renderMoneySum() {
+  const list = monthEntries(moneyMonth);
+  const qty = list.reduce((a, e) => a + (Number(e.qty) || 0), 0);
+  const amount = list.reduce((a, e) => a + (Number(e.qty) || 0) * priceOf(e.branchId, e.itemId), 0);
+  const days = new Set(list.map((e) => e.date)).size;
+  const branches = new Set(list.map((e) => e.branchId)).size;
+  $('#moneySum').innerHTML = `
+    <div class="ms-cell"><p>입력한 날</p><p>${fmtNum(days)}일</p></div>
+    <div class="ms-cell"><p>총 수량</p><p>${fmtNum(qty)}개</p></div>
+    <div class="ms-cell hl"><p>총 수수료(합계)</p><p>${fmtWon(amount)}</p></div>`;
+  $('#calendarTitle').textContent = `🗓 ${monthLabel(moneyMonth)} 달력`;
+}
+
+function renderCalendar() {
+  const [y, m] = moneyMonth.split('-').map(Number);
+  const first = new Date(y, m - 1, 1, 12, 0, 0);
+  const start = new Date(y, m - 1, 1 - first.getDay(), 12, 0, 0);
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i, 12, 0, 0);
+    cells.push({ date: fmtDate(d), day: d.getDate(), dow: d.getDay(), inMonth: d.getMonth() === m - 1 });
+  }
+  while (cells.length > 35 && cells.slice(-7).every((c) => !c.inMonth)) cells.splice(-7, 7);
+
+  const byDate = new Map();
+  monthEntries(moneyMonth).forEach((e) => {
+    if (!byDate.has(e.date)) byDate.set(e.date, new Map());
+    const bm = byDate.get(e.date);
+    if (!bm.has(e.branchId)) bm.set(e.branchId, { qty: 0, amount: 0 });
+    const g = bm.get(e.branchId);
+    g.qty += Number(e.qty) || 0;
+    g.amount += (Number(e.qty) || 0) * priceOf(e.branchId, e.itemId);
+  });
+
+  const today = todayStr();
+  $('#calGrid').innerHTML = cells.map((c) => {
+    const bm = byDate.get(c.date);
+    const groups = bm ? [...bm.entries()].sort((a, b) => b[1].qty - a[1].qty) : [];
+    const totalQty = groups.reduce((a, g) => a + g[1].qty, 0);
+    const totalAmt = groups.reduce((a, g) => a + g[1].amount, 0);
+    const chips = groups.slice(0, 2).map(([bid, g]) =>
+      `<span class="cal-b">${esc(branchName(bid))} <em>${fmtNum(g.qty)}</em></span>`).join('');
+    const more = groups.length > 2 ? `<span class="cal-b">+${groups.length - 2}곳</span>` : '';
+    const cls = ['cal-cell'];
+    if (!c.inMonth) cls.push('is-out');
+    if (c.dow === 0) cls.push('sun');
+    if (c.dow === 6) cls.push('sat');
+    if (c.date === today) cls.push('is-today');
+    if (groups.length) cls.push('has-data');
+    return `<button type="button" class="${cls.join(' ')}" data-date="${c.date}" ${c.inMonth ? '' : 'tabindex="-1"'}>
+      <span class="cal-d"><b>${c.day}</b>${totalQty ? `<span>${fmtNum(totalQty)}</span>` : ''}</span>
+      ${chips}${more}
+      ${totalAmt ? `<span class="cal-tot">${fmtWon(totalAmt)}</span>` : ''}
+    </button>`;
+  }).join('');
+}
+
+function statementData() {
+  const list = monthEntries(moneyMonth);
+  const branchIds = [...new Set(list.map((e) => e.branchId))].sort(branchOrder);
+  const groups = branchIds.map((bid) => {
+    const rows = list.filter((e) => e.branchId === bid);
+    const itemIds = [...new Set(rows.map((e) => e.itemId))];
+    const items = itemIds.map((iid) => {
+      const qty = rows.filter((e) => e.itemId === iid).reduce((a, e) => a + (Number(e.qty) || 0), 0);
+      const price = priceOf(bid, iid);
+      return { id: iid, name: itemName(iid), unit: itemUnit(iid), qty, price, amount: qty * price };
+    }).filter((r) => r.qty > 0).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    const memos = [...new Set(rows.map((e) => (e.memo || '').trim()).filter(Boolean))];
+    return {
+      branchId: bid, name: branchName(bid), client: clientNameOfBranch(bid),
+      items, memo: memos.join(' / '),
+      qty: items.reduce((a, r) => a + r.qty, 0),
+      amount: items.reduce((a, r) => a + r.amount, 0)
+    };
+  }).filter((g) => g.items.length);
+  const total = groups.reduce((a, g) => a + g.amount, 0);
+  const supply = Math.round(total / 1.1);
+  return { groups, total, supply, vat: total - supply };
+}
+
+function renderStatement() {
+  const box = $('#statement');
+  const { groups, total, supply, vat } = statementData();
+  const org = state.org || {};
+  const clients = [...new Set(groups.map((g) => g.client).filter(Boolean))];
+
+  if (!groups.length) {
+    box.innerHTML = `<div class="empty"><span class="big">🧾</span>
+      <p><strong>${esc(monthLabel(moneyMonth))} 내역이 없어요</strong></p>
+      <p>1번 화면에서 수량을 입력하면 여기에 자동으로 모여요.</p></div>`;
+    return;
+  }
+
+  const orgLines = [
+    org.name ? esc(org.name) : '',
+    org.owner ? `대표 ${esc(org.owner)}` : '',
+    org.bizNo ? `사업자 ${esc(org.bizNo)}` : '',
+    org.tel ? `☎ ${esc(org.tel)}` : '',
+    org.addr ? esc(org.addr) : ''
+  ].filter(Boolean).join(' · ');
+
+  const rows = groups.map((g) => {
+    const head = `<tr class="grp"><td colspan="6" class="g-name"><strong>${esc(g.name)}</strong>
+      ${g.client ? `<span class="mrow-memo">(${esc(g.client)})</span>` : ''}</td></tr>`;
+    const lines = g.items.map((r) => `<tr>
+      <td>${esc(g.name)}</td>
+      <td>${esc(r.name)}</td>
+      <td class="num">${fmtNum(r.qty)}</td>
+      <td class="num">${fmtNum(r.price)}</td>
+      <td class="num">${fmtNum(r.amount)}</td>
+      <td>${esc(g.memo)}</td>
+    </tr>`).join('');
+    const sub = `<tr class="sub">
+      <td colspan="2">${esc(g.name)} 소계</td>
+      <td class="num">${fmtNum(g.qty)}</td>
+      <td class="num"></td>
+      <td class="num">${fmtNum(g.amount)}</td>
+      <td></td></tr>`;
+    return head + lines + sub;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="stmt-title">
+      <h3>거래처별 납품내역서</h3>
+      <p>${esc(monthLabel(moneyMonth))} · 출력일 ${esc(todayStr())}</p>
+    </div>
+    <table class="stmt-info">
+      <tr><th>공급자</th><td>${orgLines || '<span style="color:#a9a5b8">⚙️ 단가·관리 → 내 정보에서 입력할 수 있어요</span>'}</td></tr>
+      <tr><th>공급받는자</th><td>${esc(clients.join(' · ') || '—')}</td></tr>
+    </table>
+    <table class="stmt-table">
+      <thead><tr>
+        <th style="width:16%">지점</th><th>품목</th><th class="num" style="width:11%">수량</th>
+        <th class="num" style="width:14%">단가</th><th class="num" style="width:16%">수수료</th><th style="width:18%">비고</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="stmt-sum">
+      <table>
+        <tr class="total"><th>총합계액</th><td>${fmtWon(total)}</td></tr>
+        <tr><th>공급가액</th><td>${fmtWon(supply)}</td></tr>
+        <tr><th>부가세액</th><td>${fmtWon(vat)}</td></tr>
+      </table>
+    </div>
+    <p class="stmt-note">공급가액 = 총합계액 ÷ 1.1 (반올림) · 부가세액 = 총합계액 − 공급가액</p>`;
+}
+
+function renderMoney() {
+  if ($('#monthPicker').value !== moneyMonth) $('#monthPicker').value = moneyMonth;
+  $$('.view-tab').forEach((t) => {
+    const on = t.dataset.mview === moneyView;
+    t.classList.toggle('is-active', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  $('#calendarCard').hidden = moneyView !== 'calendar';
+  $('#statementCard').hidden = moneyView !== 'statement';
+  renderMoneySum();
+  if (moneyView === 'calendar') renderCalendar();
+  else renderStatement();
+}
+
+function bindMoney() {
+  $('#monthPicker').addEventListener('change', (e) => {
+    if (!/^\d{4}-\d{2}$/.test(e.target.value)) return;
+    moneyMonth = e.target.value;
+    renderMoney();
+  });
+  $('#prevMonth').addEventListener('click', () => { moneyMonth = addMonths(moneyMonth, -1); renderMoney(); });
+  $('#nextMonth').addEventListener('click', () => { moneyMonth = addMonths(moneyMonth, 1); renderMoney(); });
+
+  $$('.view-tab').forEach((tab) => {
+    tab.addEventListener('click', () => { moneyView = tab.dataset.mview; renderMoney(); });
+  });
+
+  $('#calGrid').addEventListener('click', (e) => {
+    const cell = e.target.closest('[data-date]');
+    if (!cell) return;
+    selectedDate = cell.dataset.date;
+    moneyMonth = monthOf(selectedDate);
+    setTab('input');
+    renderInputTab();
+  });
+
+  $('#printStatement').addEventListener('click', () => {
+    moneyView = 'statement';
+    renderMoney();
+    setTimeout(() => window.print(), 60);
+  });
+  $('#csvStatement').addEventListener('click', () => exportStatementCsv());
+}
+
+/* ====== 8. 3번 화면 · 단가·관리 ====== */
+function renderSettings() {
+  renderClientList();
+  renderBranchList();
   renderItemList();
+  renderPricePanel();
+  renderOrgFields();
   renderCloudPanel();
 }
 
-function renderPartnerList() {
-  const box = $('#partnerList');
-  if (!state.partners.length) { box.innerHTML = '<li class="empty-line">아직 등록된 거래처가 없어요.</li>'; return; }
-  const list = state.partners.slice().sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  box.innerHTML = list.map((p) => {
-    const editing = manageEdit && manageEdit.type === 'partner' && manageEdit.id === p.id;
-    if (editing) {
-      return `<li class="manage-row editing" data-id="${esc(p.id)}">
-        <div class="mrow-main">
-          <input class="e-name" type="text" maxlength="30" value="${esc(p.name)}" aria-label="거래처 이름">
-          <input class="e-memo" type="text" maxlength="60" value="${esc(p.memo)}" placeholder="메모" aria-label="거래처 메모">
-        </div>
-        <div class="mrow-actions">
-          <button type="button" data-mact="save-partner">저장</button>
-          <button type="button" data-mact="cancel">취소</button>
-        </div>
-      </li>`;
-    }
-    return `<li class="manage-row" data-id="${esc(p.id)}">
-      <div class="mrow-main"><strong>${esc(p.name)}</strong>${p.memo ? `<span class="mrow-memo">${esc(p.memo)}</span>` : ''}</div>
+function renderClientList() {
+  const box = $('#clientList');
+  if (!state.clients.length) { box.innerHTML = '<li class="empty-line">아직 등록된 거래처가 없어요.</li>'; return; }
+  box.innerHTML = state.clients.slice().sort((a, b) => a.name.localeCompare(b.name, 'ko')).map((c) => {
+    const used = state.branches.filter((b) => b.clientId === c.id).length;
+    return `<li class="manage-row" data-id="${esc(c.id)}">
+      <div class="mrow-main"><strong>${esc(c.name)}</strong>
+        <span class="mrow-memo">${used ? `지점 ${used}곳` : '지점 없음'}</span></div>
       <div class="mrow-actions">
-        <button type="button" data-mact="edit">수정</button>
-        <button type="button" class="del" data-mact="del-partner">삭제</button>
-      </div>
-    </li>`;
+        <button type="button" data-cact="edit">수정</button>
+        <button type="button" class="del" data-cact="del">삭제</button>
+      </div></li>`;
+  }).join('');
+}
+
+function renderBranchList() {
+  const box = $('#branchList');
+  const sel = $('#branchClient');
+  sel.innerHTML = state.clients.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  if (!state.branches.length) { box.innerHTML = '<li class="empty-line">아직 등록된 지점이 없어요.</li>'; return; }
+  box.innerHTML = state.branches.slice().sort(branchOrder).map((b) => {
+    const used = state.entries.filter((e) => e.branchId === b.id).length;
+    const priceCnt = state.prices.filter((p) => p.branchId === b.id).length;
+    return `<li class="manage-row" data-id="${esc(b.id)}">
+      <div class="mrow-main"><strong>${esc(b.name)}</strong>
+        <span class="mrow-memo">${esc(clientNameOfBranch(b.id) || '')}${used ? ` · 기록 ${fmtNum(used)}건` : ''}${priceCnt ? ` · 단가 ${priceCnt}개 지정` : ''}</span></div>
+      <div class="mrow-actions">
+        <button type="button" data-bact="edit">수정</button>
+        <button type="button" class="del" data-bact="del">삭제</button>
+      </div></li>`;
   }).join('');
 }
 
 function renderItemList() {
   const box = $('#itemList');
   if (!state.items.length) { box.innerHTML = '<li class="empty-line">아직 등록된 품목이 없어요.</li>'; return; }
-  const list = state.items.slice().sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  box.innerHTML = list.map((i) => {
-    const editing = manageEdit && manageEdit.type === 'item' && manageEdit.id === i.id;
+  box.innerHTML = state.items.slice().sort(itemOrder).map((it) => {
+    const editing = manageEdit && manageEdit.type === 'item' && manageEdit.id === it.id;
     if (editing) {
-      return `<li class="manage-row editing" data-id="${esc(i.id)}">
+      return `<li class="manage-row editing" data-id="${esc(it.id)}">
         <div class="mrow-main">
-          <input class="e-name" type="text" maxlength="30" value="${esc(i.name)}" placeholder="품목 이름" aria-label="품목 이름">
-          <input class="e-unit" type="text" maxlength="8" value="${esc(i.unit)}" placeholder="단위" aria-label="품목 단위">
-          <input class="e-price" type="number" min="0" step="10" value="${i.price === null ? '' : esc(i.price)}" placeholder="단가" aria-label="품목 단가">
+          <input class="e-name" type="text" maxlength="30" value="${esc(it.name)}" aria-label="품목 이름">
+          <input class="e-unit" type="text" maxlength="6" value="${esc(it.unit)}" aria-label="단위">
+          <input class="e-price" type="number" min="0" step="100" value="${it.price === null ? '' : esc(it.price)}" placeholder="기본 단가" aria-label="기본 단가">
         </div>
         <div class="mrow-actions">
-          <button type="button" data-mact="save-item">저장</button>
-          <button type="button" data-mact="cancel">취소</button>
-        </div>
-      </li>`;
+          <button type="button" data-iact="save">저장</button>
+          <button type="button" data-iact="cancel">취소</button>
+        </div></li>`;
     }
-    const used = state.orders.filter((o) => o.itemId === i.id).length;
-    return `<li class="manage-row" data-id="${esc(i.id)}">
-      <div class="mrow-main"><strong>${esc(i.name)}</strong>
-        <span class="mrow-memo">${esc(i.unit || '개')}${i.price ? ' · ' + esc(fmtWon(i.price)) : ''}${used ? ' · ' + fmtNum(used) + '건 사용' : ''}</span>
-      </div>
+    return `<li class="manage-row" data-id="${esc(it.id)}">
+      <div class="mrow-main"><strong>${esc(it.name)}</strong>
+        <span class="mrow-memo">${esc(it.unit || '개')}${it.price ? ' · ' + esc(fmtWon(it.price)) : ' · 단가 미정'}</span></div>
       <div class="mrow-actions">
-        <button type="button" data-mact="edit">수정</button>
-        <button type="button" class="del" data-mact="del-item">삭제</button>
-      </div>
-    </li>`;
+        <button type="button" data-iact="edit">수정</button>
+        <button type="button" class="del" data-iact="del">삭제</button>
+      </div></li>`;
   }).join('');
 }
 
-function bindManage() {
-  $('#manageBtn').addEventListener('click', () => openManage());
-  $('#closeManage').addEventListener('click', closeManage);
-  $('#openSetup').addEventListener('click', () => openManage());
-  $('#manageModal').addEventListener('click', (e) => { if (e.target === $('#manageModal')) closeManage(); });
+function renderPricePanel() {
+  const sel = $('#priceBranch');
+  const prev = sel.value;
+  sel.innerHTML = state.branches.slice().sort(branchOrder)
+    .map((b) => `<option value="${esc(b.id)}">${esc(b.name)}${clientNameOfBranch(b.id) ? ` (${esc(clientNameOfBranch(b.id))})` : ''}</option>`).join('');
+  if (prev && state.branches.some((b) => b.id === prev)) sel.value = prev;
 
-  $('#partnerForm').addEventListener('submit', (e) => {
+  const box = $('#priceGrid');
+  const bid = sel.value;
+  if (!bid) { box.innerHTML = '<p class="empty-line">지점을 먼저 등록해 주세요.</p>'; return; }
+  if (!state.items.length) { box.innerHTML = '<p class="empty-line">품목을 먼저 등록해 주세요.</p>'; return; }
+  box.innerHTML = state.items.slice().sort(itemOrder).map((it) => {
+    const ov = state.prices.find((p) => p.branchId === bid && p.itemId === it.id);
+    const val = ov ? ov.price : '';
+    const base = it.price === null ? '기본 단가 없음' : `기본 ${fmtNum(it.price)}원`;
+    return `<label class="pg-row">
+      <span class="pg-name">${esc(it.name)} <small>${esc(base)}</small></span>
+      <input type="number" min="0" step="100" inputmode="numeric" placeholder="${it.price === null ? '0' : esc(it.price)}"
+        value="${val === '' ? '' : esc(val)}" data-item="${esc(it.id)}" aria-label="${esc(it.name)} 단가">
+    </label>`;
+  }).join('');
+}
+
+function renderOrgFields() {
+  const o = state.org || {};
+  $('#orgName').value = o.name || '';
+  $('#orgOwner').value = o.owner || '';
+  $('#orgBiz').value = o.bizNo || '';
+  $('#orgTel').value = o.tel || '';
+  $('#orgAddr').value = o.addr || '';
+}
+
+let manageEdit = null;
+
+function bindSettings() {
+  $('#clientForm').addEventListener('submit', (e) => {
     e.preventDefault();
-    const name = $('#partnerName').value.trim();
+    const name = $('#clientName').value.trim();
     if (!name) { toast('거래처 이름을 입력해 주세요', 'warn'); return; }
-    if (state.partners.some((p) => norm(p.name) === norm(name))) {
-      toast('이미 등록된 거래처예요', 'warn'); return;
-    }
-    state.partners.push({ id: uid(), name, memo: $('#partnerMemo').value.trim(), createdAt: new Date().toISOString() });
+    if (state.clients.some((c) => norm(c.name) === norm(name))) { toast('이미 있는 거래처예요', 'warn'); return; }
+    state.clients.push({ id: uid(), name, memo: '', createdAt: new Date().toISOString() });
     saveState();
-    $('#partnerName').value = '';
-    $('#partnerMemo').value = '';
-    renderAll();
-    $('#partnerName').focus();
+    $('#clientName').value = '';
+    renderSettings(); renderInputTab();
     toast('거래처를 추가했어요', 'ok');
+  });
+
+  $('#clientList').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-cact]');
+    if (!btn) return;
+    const id = btn.closest('[data-id]').dataset.id;
+    const c = state.clients.find((x) => x.id === id);
+    if (!c) return;
+    if (btn.dataset.cact === 'edit') {
+      const name = await askText({ title: '거래처 이름 수정', message: '새 이름을 적어 주세요', value: c.name });
+      if (!name || !name.trim()) return;
+      if (state.clients.some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('같은 이름이 있어요', 'warn'); return; }
+      c.name = name.trim(); saveState(); renderSettings(); renderInputTab();
+      toast('수정했어요', 'ok');
+    } else if (btn.dataset.cact === 'del') {
+      const used = state.branches.filter((b) => b.clientId === id).length;
+      if (state.clients.length === 1) { toast('거래처는 하나 이상 있어야 해요', 'warn'); return; }
+      const answer = await askChoice({
+        title: '거래처를 삭제할까요?',
+        message: `${c.name}${used ? `\n지점 ${used}곳도 함께 지워집니다.` : ''}\n지점 기록은 남지만 표시가 어색해질 수 있어요.`,
+        actions: [{ label: '삭제', value: 'ok', style: 'danger' }, { label: '취소', value: null }]
+      });
+      if (answer !== 'ok') return;
+      state.clients = state.clients.filter((x) => x.id !== id);
+      const moved = state.branches.filter((b) => b.clientId === id).map((b) => b.id);
+      state.branches = state.branches.filter((b) => b.clientId !== id);
+      state.entries = state.entries.filter((en) => !moved.includes(en.branchId));
+      state.prices = state.prices.filter((p) => !moved.includes(p.branchId));
+      saveState(); renderSettings(); renderInputTab(); renderMoney();
+      toast('삭제했어요');
+    }
+  });
+
+  $('#branchForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('#branchName').value.trim();
+    const clientId = $('#branchClient').value || (state.clients[0] && state.clients[0].id);
+    if (!name) { toast('지점 이름을 입력해 주세요', 'warn'); return; }
+    if (!clientId) { toast('거래처를 먼저 등록해 주세요', 'warn'); return; }
+    if (state.branches.some((b) => norm(b.name) === norm(name))) { toast('이미 있는 지점이에요', 'warn'); return; }
+    state.branches.push({ id: uid(), clientId, name, memo: '', createdAt: new Date().toISOString() });
+    saveState();
+    $('#branchName').value = '';
+    renderSettings(); renderInputTab();
+    toast('지점을 추가했어요', 'ok');
+  });
+
+  $('#branchList').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-bact]');
+    if (!btn) return;
+    const id = btn.closest('[data-id]').dataset.id;
+    const b = state.branches.find((x) => x.id === id);
+    if (!b) return;
+    if (btn.dataset.bact === 'edit') {
+      const name = await askText({ title: '지점 이름 수정', message: '새 이름을 적어 주세요', value: b.name });
+      if (!name || !name.trim()) return;
+      b.name = name.trim(); saveState(); renderSettings(); renderInputTab(); renderMoney();
+      toast('수정했어요', 'ok');
+    } else if (btn.dataset.bact === 'del') {
+      const used = state.entries.filter((en) => en.branchId === id).length;
+      const answer = await askChoice({
+        title: '지점을 삭제할까요?',
+        message: `${b.name}${used ? `\n이 지점의 납품 기록 ${used}건도 함께 지워집니다.` : ''}`,
+        actions: [{ label: '삭제', value: 'ok', style: 'danger' }, { label: '취소', value: null }]
+      });
+      if (answer !== 'ok') return;
+      state.branches = state.branches.filter((x) => x.id !== id);
+      state.entries = state.entries.filter((en) => en.branchId !== id);
+      state.prices = state.prices.filter((p) => p.branchId !== id);
+      saveState(); renderSettings(); renderInputTab(); renderMoney();
+      toast('삭제했어요');
+    }
   });
 
   $('#itemForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const name = $('#itemName').value.trim();
     if (!name) { toast('품목 이름을 입력해 주세요', 'warn'); return; }
-    if (state.items.some((i) => norm(i.name) === norm(name))) {
-      toast('이미 등록된 품목이에요', 'warn'); return;
-    }
+    if (state.items.some((i) => norm(i.name) === norm(name))) { toast('이미 있는 품목이에요', 'warn'); return; }
     const priceRaw = $('#itemPrice').value;
     state.items.push({
-      id: uid(), name,
-      unit: $('#itemUnit').value.trim() || '개',
-      price: priceRaw === '' ? null : Number(priceRaw),
-      createdAt: new Date().toISOString()
+      id: uid(), name, unit: $('#itemUnit').value.trim() || '개',
+      price: priceRaw === '' ? null : Number(priceRaw), memo: '', createdAt: new Date().toISOString()
     });
     saveState();
-    $('#itemName').value = '';
-    $('#itemUnit').value = '개';
-    $('#itemPrice').value = '';
-    renderAll();
-    $('#itemName').focus();
+    $('#itemName').value = ''; $('#itemUnit').value = '개'; $('#itemPrice').value = '';
+    renderSettings(); renderInputTab(); renderMoney();
     toast('품목을 추가했어요', 'ok');
   });
 
-  $('#partnerList').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-mact]');
-    if (!btn) return;
-    const li = btn.closest('[data-id]');
-    const id = li && li.dataset.id;
-    const act = btn.dataset.mact;
-    const p = state.partners.find((x) => x.id === id);
-    if (!p) return;
-
-    if (act === 'edit') { manageEdit = { type: 'partner', id }; renderPartnerList(); setTimeout(() => { const el = $('.manage-row.editing .e-name'); if (el) el.focus(); }, 20); }
-    else if (act === 'cancel') { manageEdit = null; renderPartnerList(); }
-    else if (act === 'save-partner') {
-      const name = $('.e-name', li).value.trim();
-      if (!name) { toast('이름을 입력해 주세요', 'warn'); return; }
-      if (state.partners.some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('같은 이름의 거래처가 있어요', 'warn'); return; }
-      p.name = name;
-      p.memo = $('.e-memo', li).value.trim();
-      manageEdit = null;
-      saveState();
-      renderAll();
-      toast('거래처를 수정했어요', 'ok');
-    } else if (act === 'del-partner') {
-      const used = state.orders.filter((o) => o.partnerId === id).length;
-      const answer = await askChoice({
-        title: '거래처를 삭제할까요?',
-        message: `"${p.name}"${used ? `\n이 거래처로 저장된 납품 ${used}건은 목록에 이름만 남고 그대로 보존됩니다.` : ''}`,
-        actions: [{ label: '삭제', value: 'ok', style: 'danger' }, { label: '취소', value: null }]
-      });
-      if (answer !== 'ok') return;
-      state.partners = state.partners.filter((x) => x.id !== id);
-      manageEdit = null;
-      saveState();
-      renderAll();
-      toast('거래처를 삭제했어요');
-    }
-  });
-
   $('#itemList').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-mact]');
+    const btn = e.target.closest('button[data-iact]');
     if (!btn) return;
     const li = btn.closest('[data-id]');
-    const id = li && li.dataset.id;
-    const act = btn.dataset.mact;
+    const id = li.dataset.id;
     const it = state.items.find((x) => x.id === id);
     if (!it) return;
-
-    if (act === 'edit') { manageEdit = { type: 'item', id }; renderItemList(); setTimeout(() => { const el = $('.manage-row.editing .e-name'); if (el) el.focus(); }, 20); }
-    else if (act === 'cancel') { manageEdit = null; renderItemList(); }
-    else if (act === 'save-item') {
+    if (btn.dataset.iact === 'edit') {
+      manageEdit = { type: 'item', id }; renderItemList();
+      setTimeout(() => { const el = $('.manage-row.editing .e-name'); if (el) el.focus(); }, 20);
+    } else if (btn.dataset.iact === 'cancel') {
+      manageEdit = null; renderItemList();
+    } else if (btn.dataset.iact === 'save') {
       const name = $('.e-name', li).value.trim();
       if (!name) { toast('품목 이름을 입력해 주세요', 'warn'); return; }
       if (state.items.some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('같은 이름의 품목이 있어요', 'warn'); return; }
@@ -1018,74 +1209,175 @@ function bindManage() {
       it.unit = $('.e-unit', li).value.trim() || '개';
       it.price = priceRaw === '' ? null : Number(priceRaw);
       manageEdit = null;
-      saveState();
-      renderAll();
-      toast('품목을 수정했어요', 'ok');
-    } else if (act === 'del-item') {
-      const used = state.orders.filter((o) => o.itemId === id).length;
+      saveState(); renderSettings(); renderInputTab(); renderMoney();
+      toast('수정했어요', 'ok');
+    } else if (btn.dataset.iact === 'del') {
+      const used = state.entries.filter((en) => en.itemId === id).length;
       const answer = await askChoice({
         title: '품목을 삭제할까요?',
-        message: `"${it.name}"${used ? `\n이 품목으로 저장된 납품 ${used}건은 목록에 이름만 남고 그대로 보존됩니다.` : ''}`,
+        message: `"${it.name}"${used ? `\n이 품목의 납품 기록 ${used}건도 함께 지워집니다.` : ''}`,
         actions: [{ label: '삭제', value: 'ok', style: 'danger' }, { label: '취소', value: null }]
       });
       if (answer !== 'ok') return;
       state.items = state.items.filter((x) => x.id !== id);
-      manageEdit = null;
-      saveState();
-      renderAll();
-      toast('품목을 삭제했어요');
+      state.entries = state.entries.filter((en) => en.itemId !== id);
+      state.prices = state.prices.filter((p) => p.itemId !== id);
+      saveState(); renderSettings(); renderInputTab(); renderMoney();
+      toast('삭제했어요');
     }
   });
+
+  $('#priceBranch').addEventListener('change', renderPricePanel);
+  $('#priceGrid').addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-item]');
+    if (!inp) return;
+    const bid = $('#priceBranch').value;
+    if (!bid) return;
+    const raw = inp.value.trim();
+    setPrice(bid, inp.dataset.item, raw === '' ? null : Number(raw));
+    saveState();
+    renderBranchList();
+    renderMoney();
+    toast('단가를 저장했어요', 'ok');
+  });
+
+  ['orgName', 'orgOwner', 'orgBiz', 'orgTel', 'orgAddr'].forEach((id) => {
+    $('#' + id).addEventListener('change', () => {
+      state.org = state.org || {};
+      state.org.name = $('#orgName').value.trim();
+      state.org.owner = $('#orgOwner').value.trim();
+      state.org.bizNo = $('#orgBiz').value.trim();
+      state.org.tel = $('#orgTel').value.trim();
+      state.org.addr = $('#orgAddr').value.trim();
+      saveState();
+      if (activeTab === 'money' && moneyView === 'statement') renderStatement();
+    });
+  });
+
+  $('#copySimpleLink').addEventListener('click', async () => {
+    const url = location.origin + location.pathname + '?mode=simple';
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('간편 입력 링크를 복사했어요', 'ok');
+    } catch (err) {
+      await askText({ title: '간편 입력 링크', message: '이 주소를 복사해 쓰세요', value: url });
+    }
+  });
+  $('#openSimple').addEventListener('click', () => { location.href = location.pathname + '?mode=simple'; });
 }
 
-/* ====== 9. 내보내기 · 복원 ====== */
+/* ====== 9. 내보내기 · 복원 · 인쇄 ====== */
 function download(filename, text, mime) {
   const blob = new Blob([text], { type: (mime || 'text/plain') + ';charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1500);
 }
-
 const csvCell = (v) => {
   const s = String(v == null ? '' : v);
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 };
 
-function toCsv(rows) {
-  const head = ['날짜', '거래처', '품목', '단위', '주문수량', '출고수량', '상태', '메모'];
+function toCsvEntries(rows) {
+  const head = ['날짜', '거래처', '지점', '품목', '단위', '수량', '단가', '수수료', '배송', '메모'];
   const lines = [head.join(',')];
-  rows.forEach((o) => {
-    lines.push([
-      o.date, partnerNameOf(o), itemNameOf(o), itemUnitOf(o),
-      fmtInput(o.qty), fmtInput(effShipped(o)), STATUS_LABEL[statusOf(o)], o.memo || ''
-    ].map(csvCell).join(','));
-  });
+  rows.slice().sort((a, b) => a.date.localeCompare(b.date) || branchOrder(a.branchId, b.branchId))
+    .forEach((e) => {
+      const p = priceOf(e.branchId, e.itemId);
+      lines.push([
+        e.date, clientNameOfBranch(e.branchId), branchName(e.branchId), itemName(e.itemId),
+        itemUnit(e.itemId), fmtInput(e.qty), fmtInput(p), fmtInput((Number(e.qty) || 0) * p),
+        e.done ? '완료' : '', e.memo || ''
+      ].map(csvCell).join(','));
+    });
   return '\ufeff' + lines.join('\r\n');
+}
+
+function exportStatementCsv() {
+  const { groups, total, supply, vat } = statementData();
+  if (!groups.length) { toast('내보낼 내역이 없어요', 'warn'); return; }
+  const lines = [['지점', '품목', '수량', '단가', '수수료', '비고'].join(',')];
+  groups.forEach((g) => {
+    g.items.forEach((r) => lines.push([g.name, r.name, fmtInput(r.qty), fmtInput(r.price), fmtInput(r.amount), g.memo].map(csvCell).join(',')));
+    lines.push([g.name + ' 소계', '', fmtInput(g.qty), '', fmtInput(g.amount), ''].map(csvCell).join(','));
+  });
+  lines.push('');
+  lines.push(['총합계액', fmtInput(total)].map(csvCell).join(','));
+  lines.push(['공급가액', fmtInput(supply)].map(csvCell).join(','));
+  lines.push(['부가세액', fmtInput(vat)].map(csvCell).join(','));
+  download(`납품내역서-${moneyMonth}.csv`, '\ufeff' + lines.join('\r\n'), 'text/csv');
+  toast('납품내역서 CSV를 내려받았어요', 'ok');
+}
+
+function mergeStates(base, inc) {
+  const out = normalize(JSON.parse(JSON.stringify(base)));
+  const clientKey = new Map(out.clients.map((c) => [norm(c.name), c.id]));
+  const clientMap = new Map();
+  inc.clients.forEach((c) => {
+    const k = norm(c.name);
+    if (clientKey.has(k)) clientMap.set(c.id, clientKey.get(k));
+    else {
+      const id = uid();
+      out.clients.push({ ...c, id });
+      clientKey.set(k, id); clientMap.set(c.id, id);
+    }
+  });
+  const branchKey = new Map(out.branches.map((b) => [norm(b.name), b.id]));
+  const branchMap = new Map();
+  inc.branches.forEach((b) => {
+    const k = norm(b.name);
+    if (branchKey.has(k)) branchMap.set(b.id, branchKey.get(k));
+    else {
+      const id = uid();
+      out.branches.push({ ...b, id, clientId: clientMap.get(b.clientId) || out.clients[0].id });
+      branchKey.set(k, id); branchMap.set(b.id, id);
+    }
+  });
+  const itemKey = new Map(out.items.map((i) => [norm(i.name), i.id]));
+  const itemMap = new Map();
+  inc.items.forEach((i) => {
+    const k = norm(i.name);
+    if (itemKey.has(k)) itemMap.set(i.id, itemKey.get(k));
+    else {
+      const id = uid();
+      out.items.push({ ...i, id });
+      itemKey.set(k, id); itemMap.set(i.id, id);
+    }
+  });
+  inc.prices.forEach((p) => {
+    const bid = branchMap.get(p.branchId) || p.branchId;
+    const iid = itemMap.get(p.itemId) || p.itemId;
+    if (!out.prices.some((x) => x.branchId === bid && x.itemId === iid)) {
+      out.prices.push({ branchId: bid, itemId: iid, price: p.price });
+    }
+  });
+  const seen = new Set(out.entries.map((e) => `${e.date}|${e.branchId}|${e.itemId}`));
+  inc.entries.forEach((e) => {
+    const bid = branchMap.get(e.branchId) || e.branchId;
+    const iid = itemMap.get(e.itemId) || e.itemId;
+    const k = `${e.date}|${bid}|${iid}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.entries.push({ ...e, branchId: bid, itemId: iid });
+  });
+  if (inc.org && inc.org.name && !out.org.name) out.org = { ...inc.org };
+  out.updatedAt = new Date().toISOString();
+  return out;
 }
 
 function bindExport() {
   $('#exportJson').addEventListener('click', () => {
-    const payload = { app: 'delivery-mgmt', version: 1, exportedAt: new Date().toISOString(), state };
+    const payload = { app: 'delivery-mgmt', version: 2, exportedAt: new Date().toISOString(), state };
     download(`납품관리-백업-${todayStr()}.json`, JSON.stringify(payload, null, 2), 'application/json');
     toast('JSON 백업 파일을 내려받았어요', 'ok');
   });
 
   $('#exportCsvAll').addEventListener('click', () => {
-    if (!state.orders.length) { toast('내보낼 기록이 없어요', 'warn'); return; }
-    const rows = state.orders.slice().sort((a, b) => a.date.localeCompare(b.date));
-    download(`납품관리-전체-${todayStr()}.csv`, toCsv(rows), 'text/csv');
+    if (!state.entries.length) { toast('내보낼 기록이 없어요', 'warn'); return; }
+    download(`납품관리-전체-${todayStr()}.csv`, toCsvEntries(state.entries), 'text/csv');
     toast('전체 CSV를 내려받았어요', 'ok');
-  });
-
-  $('#exportCsvDay').addEventListener('click', () => {
-    const rows = sortRows(dayOrders(selectedDate));
-    if (!rows.length) { toast('이 날짜에 기록이 없어요', 'warn'); return; }
-    download(`납품-${selectedDate}.csv`, toCsv(rows), 'text/csv');
-    toast('이 날짜 CSV를 내려받았어요', 'ok');
   });
 
   $('#importBtn').addEventListener('click', () => $('#importFile').click());
@@ -1099,17 +1391,18 @@ function bindExport() {
       const text = await file.text();
       const data = JSON.parse(text);
       const raw = data && data.state ? data.state : data;
-      if (!raw || !Array.isArray(raw.partners) || !Array.isArray(raw.items) || !Array.isArray(raw.orders)) {
-        throw new Error('shape');
-      }
+      const looksOk = raw && (
+        Array.isArray(raw.entries) || Array.isArray(raw.branches) || Array.isArray(raw.orders)
+      );
+      if (!looksOk) throw new Error('shape');
       incoming = normalize(raw);
     } catch (err) {
       toast('백업 파일을 읽지 못했어요 (JSON 형식 확인)', 'warn');
       return;
     }
     const answer = await askChoice({
-      title: '⬆️ 백업 복원',
-      message: `거래처 ${incoming.partners.length} · 품목 ${incoming.items.length} · 납품 ${incoming.orders.length}건\n현재 기록과 합칠까요, 아니면 백업 내용으로 바꿀까요?`,
+      title: '⬆️ 불러오기',
+      message: `거래처 ${incoming.clients.length} · 지점 ${incoming.branches.length} · 품목 ${incoming.items.length} · 납품 ${incoming.entries.length}건\n현재 기록과 합칠까요, 아니면 파일 내용으로 바꿀까요?`,
       actions: [
         { label: '합치기', value: 'merge', style: 'primary' },
         { label: '덮어쓰기', value: 'replace', style: 'danger' },
@@ -1118,22 +1411,16 @@ function bindExport() {
     });
     if (!answer) return;
     backupLocal();
-    if (answer === 'replace') {
-      state = incoming;
-    } else {
-      state = mergeStates(state, incoming);
-    }
+    state = answer === 'replace' ? incoming : mergeStates(state, incoming);
     saveState();
-    editingId = null;
-    resetForm();
     renderAll();
-    toast(answer === 'replace' ? '백업 내용으로 바꿨어요' : '백업 내용을 합쳤어요', 'ok');
+    toast(answer === 'replace' ? '파일 내용으로 바꿨어요' : '파일 내용을 합쳤어요', 'ok');
   });
 
   $('#resetBtn').addEventListener('click', async () => {
     const answer = await askChoice({
       title: '전체 초기화할까요?',
-      message: `거래처·품목·납품 기록 ${state.orders.length}건이 모두 지워집니다.\n지우기 전에 JSON 백업을 받아 두는 것을 권해요.`,
+      message: `지점·품목·납품 기록 ${state.entries.length}건이 모두 지워집니다.\n지우기 전에 JSON 백업을 받아 두는 것을 권해요.`,
       actions: [
         { label: 'JSON 백업 먼저', value: 'backup', style: 'primary' },
         { label: '그래도 초기화', value: 'ok', style: 'danger' },
@@ -1142,211 +1429,60 @@ function bindExport() {
     });
     if (!answer) return;
     if (answer === 'backup') {
-      const payload = { app: 'delivery-mgmt', version: 1, exportedAt: new Date().toISOString(), state };
-      download(`납품관리-백업-${todayStr()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+      download(`납품관리-백업-${todayStr()}.json`,
+        JSON.stringify({ app: 'delivery-mgmt', version: 2, exportedAt: new Date().toISOString(), state }, null, 2),
+        'application/json');
       toast('백업을 내려받았어요. 초기화는 다시 눌러 주세요.');
       return;
     }
     backupLocal();
     state = emptyState();
     saveState();
-    editingId = null;
-    resetForm({ keep: false });
     renderAll();
     toast('초기화했어요');
   });
 }
 
-function mergeStates(base, inc) {
-  const out = normalize(JSON.parse(JSON.stringify(base)));
-  const pIndex = new Map(out.partners.map((p) => [norm(p.name), p]));
-  const pMap = new Map();
-  inc.partners.forEach((p) => {
-    const key = norm(p.name);
-    if (pIndex.has(key)) pMap.set(p.id, pIndex.get(key).id);
-    else { out.partners.push(p); pIndex.set(key, p); pMap.set(p.id, p.id); }
-  });
-  const iIndex = new Map(out.items.map((i) => [norm(i.name), i]));
-  const iMap = new Map();
-  inc.items.forEach((i) => {
-    const key = norm(i.name);
-    if (iIndex.has(key)) iMap.set(i.id, iIndex.get(key).id);
-    else { out.items.push(i); iIndex.set(key, i); iMap.set(i.id, i.id); }
-  });
-  const oIndex = new Map(out.orders.map((o) => [o.id, o]));
-  inc.orders.forEach((o) => {
-    if (oIndex.has(o.id)) return;
-    const copy = { ...o };
-    copy.partnerId = pMap.get(o.partnerId) || o.partnerId;
-    copy.itemId = iMap.get(o.itemId) || o.itemId;
-    out.orders.push(copy);
-  });
-  out.updatedAt = new Date().toISOString();
-  return out;
+/* ====== 10. 전체 렌더 · 시작 ====== */
+function renderAll() {
+  renderInputTab();
+  if (activeTab === 'money') renderMoney();
+  if (activeTab === 'settings') renderSettings();
+  renderCloudButton();
+  renderCloudPanel();
 }
 
-/* ====== 10. 이벤트 연결 ====== */
-function bindMain() {
-  $('#datePicker').addEventListener('change', (e) => {
-    const v = e.target.value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
-    selectedDate = v;
-    if (view === 'carry' && !state.orders.some((o) => o.date < selectedDate && isPending(o))) view = 'list';
-    renderAll();
-  });
-  $('#prevDay').addEventListener('click', () => { selectedDate = addDays(selectedDate, -1); renderAll(); });
-  $('#nextDay').addEventListener('click', () => { selectedDate = addDays(selectedDate, 1); renderAll(); });
-  $('#todayBtn').addEventListener('click', () => { selectedDate = todayStr(); renderAll(); });
+function init() {
+  $('#datePicker').max = '2099-12-31';
+  $('#datePicker').min = '2000-01-01';
 
-  $$('.view-tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      view = tab.dataset.view;
-      $$('.view-tab').forEach((t) => {
-        const on = t.dataset.view === view;
-        t.classList.toggle('is-active', on);
-        t.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-      renderView();
-      renderCarry();
-    });
-  });
+  if (SIMPLE) {
+    $$('[data-full-only]').forEach((el) => { el.hidden = true; });
+    $('#footNote').textContent = '수량만 입력하는 간편 모드예요. 기록은 이 기기에 자동 저장되고, 로그인하면 다른 기기와 같아져요.';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'link-btn';
+    back.textContent = '전체 화면 보기';
+    back.style.fontSize = '12px';
+    back.addEventListener('click', () => { location.href = location.pathname; });
+    $('#footNote').append(' · ');
+    $('#footNote').appendChild(back);
+    activeTab = 'input';
+  }
 
-  $('#searchInput').addEventListener('input', (e) => {
-    query = e.target.value;
-    if (view !== 'list') { view = 'list'; $$('.view-tab').forEach((t) => { const on = t.dataset.view === 'list'; t.classList.toggle('is-active', on); t.setAttribute('aria-selected', on ? 'true' : 'false'); }); }
-    renderView();
-  });
-  $('#onlyPending').addEventListener('change', (e) => { onlyPending = e.target.checked; renderView(); });
-  $('#printBtn').addEventListener('click', () => { window.print(); });
+  $$('.tab').forEach((t) => t.addEventListener('click', () => setTab(t.dataset.tab)));
 
-  $('#carryBar').addEventListener('click', (e) => {
-    if (e.target.id !== 'carryViewBtn') return;
-    view = view === 'carry' ? 'list' : 'carry';
-    $$('.view-tab').forEach((t) => {
-      const on = t.dataset.view === view;
-      t.classList.toggle('is-active', on);
-      t.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    renderView();
-    renderCarry();
-  });
-
-  $('#formToggle').addEventListener('click', () => {
-    expandForm($('#entryForm').hidden);
-    $('#formToggle').blur();
-  });
-
-  $('#partnerSelect').addEventListener('change', () => { renderChips(); syncFormUnits(); });
-  $('#itemSelect').addEventListener('change', () => { renderChips(); syncFormUnits(); });
-
-  $('#partnerChips').addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-partner]');
-    if (!chip) return;
-    $('#partnerSelect').value = chip.dataset.partner;
-    renderChips();
-    syncFormUnits();
-    $('#itemSelect').focus();
-  });
-  $('#itemChips').addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-item]');
-    if (!chip) return;
-    $('#itemSelect').value = chip.dataset.item;
-    renderChips();
-    syncFormUnits();
-    $('#qtyOrdered').focus();
-  });
-
-  $$('[data-qty]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const input = $('#' + btn.dataset.qty);
-      let v = (Number(input.value) || 0) + Number(btn.dataset.step);
-      if (v < 0) v = 0;
-      input.value = fmtInput(v);
-      if (btn.dataset.qty === 'qtyOrdered') clampShipToQty();
-      syncFormUnits();
-    });
-  });
-
-  $('#qtyOrdered').addEventListener('input', () => { syncFormUnits(); });
-  $('#qtyOrdered').addEventListener('change', () => { clampShipToQty(); syncFormUnits(); });
-  $('#qtyShipped').addEventListener('input', syncStatusSeg);
-  $('#qtyShipped').addEventListener('change', () => { clampShipToQty(); syncFormUnits(); });
-
-  $('#statusSeg').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-status]');
-    if (!btn) return;
-    const qty = Number($('#qtyOrdered').value) || 0;
-    let s = Number($('#qtyShipped').value) || 0;
-    const st = btn.dataset.status;
-    if (st === 'none') s = 0;
-    else if (st === 'done') s = qty;
-    else {
-      if (qty < 2) { toast('부분배송은 주문 수량이 2 이상일 때 쓸 수 있어요', 'warn'); return; }
-      if (s <= 0 || s >= qty - EPS) s = Math.max(1, Math.floor(qty / 2));
-    }
-    $('#qtyShipped').value = fmtInput(s);
-    syncStatusSeg();
-  });
-
-  $('#entryForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const partnerId = $('#partnerSelect').value;
-    const itemId = $('#itemSelect').value;
-    const qty = round3(Number($('#qtyOrdered').value));
-    const shippedIn = round3(Number($('#qtyShipped').value));
-    const memo = $('#memoInput').value.trim();
-
-    if (!partnerId) { toast('거래처를 선택해 주세요', 'warn'); $('#partnerSelect').focus(); return; }
-    if (!itemId) { toast('품목을 선택해 주세요', 'warn'); $('#itemSelect').focus(); return; }
-    if (!(qty > 0)) { toast('주문 수량을 1 이상 입력해 주세요', 'warn'); $('#qtyOrdered').focus(); return; }
-
-    const p = state.partners.find((x) => x.id === partnerId);
-    const it = state.items.find((x) => x.id === itemId);
-    const shipped = clamp(shippedIn || 0, 0, qty);
-    const now = new Date().toISOString();
-
-    if (editingId) {
-      const o = state.orders.find((x) => x.id === editingId);
-      if (!o) { editingId = null; return; }
-      Object.assign(o, {
-        partnerId, partnerName: p ? p.name : '', itemId, itemName: it ? it.name : '',
-        unit: it ? (it.unit || '') : '', qty, shipped, memo, updatedAt: now
-      });
-      editingId = null;
-      $('#editBanner').hidden = true;
-      $('#submitBtn').textContent = '추가하기';
-      $('#formTitle').textContent = '➕ 납품 등록';
-      saveState();
-      $('#qtyOrdered').value = '1';
-      $('#qtyShipped').value = '0';
-      $('#memoInput').value = '';
-      renderAll();
-      toast('수정했어요', 'ok');
-    } else {
-      state.orders.push({
-        id: uid(), date: selectedDate,
-        partnerId, partnerName: p ? p.name : '', itemId, itemName: it ? it.name : '',
-        unit: it ? (it.unit || '') : '', qty, shipped, memo,
-        createdAt: now, updatedAt: now
-      });
-      saveState();
-      $('#qtyOrdered').value = '1';
-      $('#qtyShipped').value = '0';
-      $('#memoInput').value = '';
-      renderAll();
-      toast('추가했어요', 'ok');
-    }
-    syncFormUnits();
-  });
-
-  $('#cancelEdit').addEventListener('click', () => { resetForm(); renderAll(); });
-
-  $('#quickPartner').addEventListener('click', () => openManage());
-  $('#quickItem').addEventListener('click', () => openManage());
+  bindInput();
+  bindDayList();
+  bindMoney();
+  bindSettings();
+  bindExport();
+  bindCloudPanel();
 
   $('#cloudBtn').addEventListener('click', async () => {
+    if (SIMPLE) { toast('동기화는 전체 보기에서 설정할 수 있어요'); return; }
     const api = cloudApi();
-    if (cloud.user) { openManage('cloud'); return; }
+    if (cloud.user) { setTab('settings'); return; }
     if (!api) { toast('동기화를 준비하는 중이에요. 잠시 후 다시 눌러 주세요.', 'warn'); return; }
     try { await api.signIn(); }
     catch (err) { toast('로그인을 마치지 못했어요 (' + ((err && err.code) || 'error') + ')', 'warn'); }
@@ -1355,39 +1491,25 @@ function bindMain() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('#confirmModal').hidden) { closeChoice(null); return; }
-    if (!$('#manageModal').hidden) closeManage();
+    if (!$('#promptModal').hidden) { closePrompt(null); return; }
+  });
+  $('#confirmModal').addEventListener('click', (e) => { if (e.target === $('#confirmModal')) closeChoice(null); });
+  $('#promptModal').addEventListener('click', (e) => { if (e.target === $('#promptModal')) closePrompt(null); });
+  $('#promptOk').addEventListener('click', () => closePrompt($('#promptInput').value));
+  $('#promptCancel').addEventListener('click', () => closePrompt(null));
+  $('#promptInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); closePrompt($('#promptInput').value); }
   });
 
-  $('#confirmModal').addEventListener('click', (e) => {
-    if (e.target === $('#confirmModal')) closeChoice(null);
-  });
-
-  window.addEventListener('online', () => { if (cloud.user) pushCloud(); });
-}
-
-/* ====== 11. 시작 ====== */
-function init() {
-  $('#datePicker').max = '2099-12-31';
-  $('#datePicker').min = '2000-01-01';
-  bindMain();
-  bindListActions();
-  bindManage();
-  bindExport();
-  bindCloudPanel();
-  // 모바일은 목록이 먼저 보이도록 입력칸을 접어 두고, 가로 화면은 펼쳐 둔다
-  expandForm(window.innerWidth >= 720);
+  setTab(activeTab);
   renderAll();
 
   window.addEventListener('delivery-cloud-ready', wireCloud);
   window.addEventListener('delivery-cloud-failed', () => {
-    cloud.error = 'cloud_unavailable';
-    renderCloudButton();
-    renderCloudPanel();
+    cloud.error = 'cloud_unavailable'; renderCloudButton(); renderCloudPanel();
   });
   window.addEventListener('delivery-cloud-error', (e) => {
-    cloud.error = (e && e.detail) || 'sync_error';
-    renderCloudButton();
-    renderCloudPanel();
+    cloud.error = (e && e.detail) || 'sync_error'; renderCloudButton(); renderCloudPanel();
   });
 
   let tries = 0;
@@ -1398,8 +1520,7 @@ function init() {
   }, 500);
 
   setInterval(() => {
-    // 날짜가 바뀌면(자정) '오늘' 표시가 어긋나지 않게
-    if (selectedDate === todayStr()) renderDate();
+    if (selectedDate === todayStr()) renderDateRow();
   }, 60000);
 
   document.addEventListener('visibilitychange', () => {
@@ -1407,7 +1528,6 @@ function init() {
   });
   window.addEventListener('beforeunload', () => {
     if (cloud.user && cloud.dirty && !cloud.saving) {
-      // 탭을 닫기 직전: best-effort 동기 저장
       try { cloudApi().write(state); } catch (err) { /* 무시 */ }
     }
   });

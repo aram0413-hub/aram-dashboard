@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>일일 납품 관리</title>
-<meta name="description" content="거래처·품목별 주문 수량과 출고 수량, 배송 상태를 하루 단위로 기록하는 납품 관리 보드">
+<title>납품 관리</title>
+<meta name="description" content="지점별 품목 수량을 간단히 입력하고, 월말 거래처별 납품내역서(수수료·부가세)까지 한 번에 정리하는 납품 관리 보드">
 <meta name="theme-color" content="#ddf7ef">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
@@ -12,26 +12,39 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <div class="blobs" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
 
-<header class="app-header">
+<header class="app-header no-print">
   <div class="wrap top-row">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">🚚</span><span class="brand-text">일일 납품 관리</span></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">🚚</span><span class="brand-text">납품 관리</span></div>
     <div class="top-actions">
       <button class="icon-btn cloud-btn" id="cloudBtn" type="button" aria-label="Google 로그인(동기화)" title="Google 로그인으로 폰·PC 실시간 동기화">
         <span class="cloud-ico" aria-hidden="true">🔐</span><span class="cloud-dot is-idle" aria-hidden="true"></span><span class="cloud-label">로그인</span>
       </button>
-      <button class="icon-btn" id="manageBtn" type="button" aria-label="거래처·품목 관리와 백업" title="거래처·품목 관리와 백업">
-        <span aria-hidden="true">⚙️</span><span class="cloud-label">관리</span>
-      </button>
     </div>
   </div>
 
-  <div class="wrap">
-    <section class="card date-card" aria-label="날짜 선택">
+  <nav class="wrap tabs" id="tabNav" role="tablist" aria-label="화면 선택">
+    <button class="tab is-active" type="button" role="tab" data-tab="input" aria-selected="true">
+      <span class="tab-ico" aria-hidden="true">📝</span><span class="tab-txt">일일 입력</span>
+    </button>
+    <button class="tab" type="button" role="tab" data-tab="money" aria-selected="false" data-full-only>
+      <span class="tab-ico" aria-hidden="true">💰</span><span class="tab-txt">금액·내역서</span>
+    </button>
+    <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false" data-full-only>
+      <span class="tab-ico" aria-hidden="true">⚙️</span><span class="tab-txt">단가·관리</span>
+    </button>
+  </nav>
+</header>
+
+<main class="wrap main">
+
+  <!-- ============ 1. 일일 입력 ============ -->
+  <section class="tab-panel is-active" id="panel-input" role="tabpanel" aria-label="일일 입력">
+    <section class="card date-card no-print" aria-label="날짜 선택">
       <button class="day-btn" id="prevDay" type="button" aria-label="이전 날짜">‹</button>
       <div class="date-center">
         <label class="sr-only" for="datePicker">날짜</label>
@@ -41,161 +54,190 @@
       <button class="day-btn" id="nextDay" type="button" aria-label="다음 날짜">›</button>
       <button class="today-btn" id="todayBtn" type="button">오늘</button>
     </section>
-  </div>
-</header>
 
-<main class="wrap main">
-  <section class="stats" id="stats" aria-label="선택한 날짜 요약"></section>
-  <div class="carry-bar" id="carryBar" hidden></div>
-
-  <div class="layout">
-    <section class="card form-card" id="entryCard">
+    <section class="card entry-card no-print" id="entryCard">
       <div class="card-head">
-        <h2 id="formTitle">➕ 납품 등록</h2>
-        <button class="ghost-btn sm" id="formToggle" type="button" aria-expanded="true" aria-controls="entryForm">접기</button>
+        <h2>📝 수량 입력</h2>
+        <span class="head-hint" id="monthDoneHint"></span>
       </div>
 
-      <form id="entryForm" class="entry-form" autocomplete="off">
-        <p class="edit-banner" id="editBanner" hidden>✏️ 수정 중이에요 <button type="button" id="cancelEdit" class="link-btn">취소</button></p>
+      <p class="setup-hint" id="setupHint" hidden>
+        먼저 <strong>지점(거래처)</strong>과 <strong>품목</strong>을 등록해 주세요.
+        <button type="button" class="link-btn" id="openSetup">⚙️ 등록하러 가기</button>
+      </p>
 
-        <p class="setup-hint" id="setupHint" hidden>
-          먼저 자주 쓰는 <strong>거래처</strong>와 <strong>품목</strong>을 등록해 주세요.
-          <button type="button" class="link-btn" id="openSetup">⚙️ 등록하러 가기</button>
-        </p>
-
-        <div class="field">
-          <div class="label-row">
-            <label for="partnerSelect">거래처</label>
-            <button type="button" class="mini-link" id="quickPartner" title="거래처 추가">＋ 새 거래처</button>
-          </div>
-          <select id="partnerSelect"></select>
-          <div class="chip-row" id="partnerChips" aria-label="자주 쓰는 거래처"></div>
+      <div class="field">
+        <div class="label-row">
+          <label for="branchSelect">지점(거래처)</label>
+          <button type="button" class="mini-link" id="quickBranch">＋ 새 지점</button>
         </div>
+        <select id="branchSelect"></select>
+        <div class="chip-row" id="branchChips" aria-label="자주 쓰는 지점"></div>
+      </div>
 
-        <div class="field">
-          <div class="label-row">
-            <label for="itemSelect">품목</label>
-            <button type="button" class="mini-link" id="quickItem" title="품목 추가">＋ 새 품목</button>
-          </div>
-          <select id="itemSelect"></select>
-          <div class="chip-row" id="itemChips" aria-label="자주 쓰는 품목"></div>
-          <p class="price-hint" id="priceHint" hidden></p>
-        </div>
+      <div class="bulk-head">
+        <span>품목</span><span>수량</span>
+      </div>
+      <div class="bulk-grid" id="bulkGrid" aria-label="품목별 수량 입력"></div>
+      <div class="bulk-foot">
+        <span class="bulk-total">오늘 합계 <strong id="bulkTotalQty">0</strong>개</span>
+        <button type="button" class="ghost-btn sm" id="clearGrid">수량 지우기</button>
+      </div>
 
-        <div class="grid-2">
-          <div class="field">
-            <label for="qtyOrdered">주문 수량</label>
-            <div class="qty-row">
-              <button type="button" class="step-btn" data-qty="qtyOrdered" data-step="-1" aria-label="주문 수량 줄이기">−</button>
-              <input type="number" id="qtyOrdered" inputmode="decimal" step="any" min="0" value="1" aria-label="주문 수량">
-              <button type="button" class="step-btn" data-qty="qtyOrdered" data-step="1" aria-label="주문 수량 늘리기">＋</button>
-            </div>
-            <p class="unit-line" id="orderUnitLine">단위: —</p>
-          </div>
-          <div class="field">
-            <label for="qtyShipped">출고 수량</label>
-            <div class="qty-row">
-              <button type="button" class="step-btn" data-qty="qtyShipped" data-step="-1" aria-label="출고 수량 줄이기">−</button>
-              <input type="number" id="qtyShipped" inputmode="decimal" step="any" min="0" value="0" aria-label="출고 수량">
-              <button type="button" class="step-btn" data-qty="qtyShipped" data-step="1" aria-label="출고 수량 늘리기">＋</button>
-            </div>
-            <p class="unit-line" id="shipUnitLine">단위: —</p>
-          </div>
-        </div>
+      <div class="field">
+        <label for="dayMemo">메모 <span class="opt">(선택)</span></label>
+        <input type="text" id="dayMemo" maxlength="60" placeholder="예: 오전 출고, 박스 2개, 제도 15 포함">
+      </div>
 
-        <div class="field">
-          <span class="field-label" id="statusLabel">배송 상태</span>
-          <div class="segmented" id="statusSeg" role="group" aria-labelledby="statusLabel">
-            <button type="button" data-status="none">미배송</button>
-            <button type="button" data-status="partial">부분배송</button>
-            <button type="button" data-status="done">배송완료</button>
-          </div>
-        </div>
+      <div class="field">
+        <span class="field-label">배송 상태</span>
+        <label class="switch-row">
+          <input type="checkbox" id="dayDone">
+          <span>이 날 배송완료로 표시</span>
+        </label>
+      </div>
 
-        <div class="field">
-          <label for="memoInput">메모 <span class="opt">(선택)</span></label>
-          <input type="text" id="memoInput" maxlength="80" placeholder="예: 오전 중 출고, 박스 2개로 나눠서">
-        </div>
+      <div class="form-actions">
+        <button type="button" class="primary-btn" id="saveEntry">이 날짜로 저장</button>
+      </div>
+    </section>
 
-        <div class="form-actions">
-          <button type="submit" class="primary-btn" id="submitBtn">추가하기</button>
+    <section class="card list-card" id="dayListCard">
+      <div class="card-head">
+        <h2>📋 이 날짜 입력 내역</h2>
+        <span class="head-hint" id="dayListHint"></span>
+      </div>
+      <div id="dayList" class="day-list" aria-live="polite"></div>
+    </section>
+  </section>
+
+  <!-- ============ 2. 금액·내역서 ============ -->
+  <section class="tab-panel" id="panel-money" role="tabpanel" aria-label="금액·내역서">
+    <section class="card no-print">
+      <div class="money-bar">
+        <div class="month-nav">
+          <button class="day-btn" id="prevMonth" type="button" aria-label="이전 달">‹</button>
+          <input type="month" id="monthPicker" aria-label="정산 월">
+          <button class="day-btn" id="nextMonth" type="button" aria-label="다음 달">›</button>
         </div>
+        <div class="view-tabs" role="tablist" aria-label="금액 보기 선택">
+          <button class="view-tab is-active" type="button" role="tab" data-mview="calendar" aria-selected="true">🗓 월간 달력</button>
+          <button class="view-tab" type="button" role="tab" data-mview="statement" aria-selected="false">🧾 납품내역서</button>
+        </div>
+      </div>
+      <div class="money-sum" id="moneySum"></div>
+    </section>
+
+    <section class="card" id="calendarCard">
+      <div class="card-head">
+        <h2 id="calendarTitle">🗓 월간 달력</h2>
+        <span class="head-hint">날짜 칸을 누르면 그 날 입력으로 이동해요</span>
+      </div>
+      <div class="cal-wrap">
+        <div class="cal-dow" aria-hidden="true">
+          <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
+        </div>
+        <div class="cal-grid" id="calGrid"></div>
+      </div>
+    </section>
+
+    <section class="card" id="statementCard" hidden>
+      <div class="card-head no-print">
+        <h2>🧾 거래처별 납품내역서</h2>
+        <div class="head-actions">
+          <button class="mini-btn" type="button" id="printStatement">🖨 인쇄·PDF</button>
+          <button class="mini-btn" type="button" id="csvStatement">⬇ CSV</button>
+        </div>
+      </div>
+      <div class="statement" id="statement"></div>
+    </section>
+  </section>
+
+  <!-- ============ 3. 단가·관리 ============ -->
+  <section class="tab-panel" id="panel-settings" role="tabpanel" aria-label="단가·관리">
+    <section class="card">
+      <div class="card-head"><h2>🏷 거래처</h2><span class="head-hint">지점을 묶는 상위 이름이에요</span></div>
+      <form id="clientForm" class="inline-form no-print" autocomplete="off">
+        <input id="clientName" type="text" maxlength="30" placeholder="거래처 이름" aria-label="새 거래처 이름" required>
+        <button class="primary-btn sm" type="submit">추가</button>
       </form>
+      <ul class="manage-list" id="clientList"></ul>
     </section>
 
-    <section class="card list-card" id="listCard">
-      <div class="list-head">
-        <div class="view-tabs" role="tablist" aria-label="보기 선택">
-          <button class="view-tab is-active" type="button" role="tab" data-view="list" aria-selected="true">📋 납품 목록</button>
-          <button class="view-tab" type="button" role="tab" data-view="partner" aria-selected="false">🏷 거래처별</button>
-          <button class="view-tab" type="button" role="tab" data-view="item" aria-selected="false">📦 품목별</button>
-        </div>
-        <div class="list-tools" id="listTools">
-          <input type="search" id="searchInput" class="search" placeholder="거래처·품목 검색" aria-label="검색">
-          <label class="check"><input type="checkbox" id="onlyPending"> 미완료만</label>
-          <button class="mini-btn" id="printBtn" type="button" title="이 날짜 납품표 인쇄" aria-label="인쇄">🖨</button>
-        </div>
-      </div>
-      <div id="viewBody" class="view-body" aria-live="polite"></div>
+    <section class="card">
+      <div class="card-head"><h2>📍 지점</h2><span class="head-hint">납품하는 곳(지역) 단위</span></div>
+      <form id="branchForm" class="inline-form no-print" autocomplete="off">
+        <select id="branchClient" aria-label="거래처 선택"></select>
+        <input id="branchName" type="text" maxlength="30" placeholder="지점 이름" aria-label="새 지점 이름" required>
+        <button class="primary-btn sm" type="submit">추가</button>
+      </form>
+      <ul class="manage-list" id="branchList"></ul>
     </section>
-  </div>
+
+    <section class="card">
+      <div class="card-head"><h2>📦 품목과 기본 단가</h2><span class="head-hint">지점별 단가를 따로 정하면 그 단가가 우선해요</span></div>
+      <form id="itemForm" class="inline-form no-print" autocomplete="off">
+        <input id="itemName" type="text" maxlength="30" placeholder="품목 이름" aria-label="새 품목 이름" required>
+        <input id="itemUnit" type="text" maxlength="6" placeholder="단위" value="개" aria-label="새 품목 단위">
+        <input id="itemPrice" type="number" min="0" step="100" inputmode="numeric" placeholder="기본 단가(원)" aria-label="새 품목 기본 단가">
+        <button class="primary-btn sm" type="submit">추가</button>
+      </form>
+      <ul class="manage-list" id="itemList"></ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>💲 지점별 단가(수수료)</h2><span class="head-hint">비워 두면 품목 기본 단가를 써요</span></div>
+      <div class="field">
+        <label for="priceBranch">지점 선택</label>
+        <select id="priceBranch"></select>
+      </div>
+      <div class="price-grid" id="priceGrid"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>🏢 내 정보 (인쇄용)</h2><span class="head-hint">납품내역서 위에 표시돼요 · 선택</span></div>
+      <div class="grid-2">
+        <div class="field"><label for="orgName">상호</label><input type="text" id="orgName" maxlength="30" autocomplete="off"></div>
+        <div class="field"><label for="orgOwner">대표</label><input type="text" id="orgOwner" maxlength="20" autocomplete="off"></div>
+        <div class="field"><label for="orgBiz">사업자번호</label><input type="text" id="orgBiz" maxlength="20" autocomplete="off"></div>
+        <div class="field"><label for="orgTel">연락처</label><input type="text" id="orgTel" maxlength="20" autocomplete="off"></div>
+      </div>
+      <div class="field"><label for="orgAddr">주소</label><input type="text" id="orgAddr" maxlength="60" autocomplete="off"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>👨‍🔧 간편 입력 모드</h2><span class="head-hint">수량 입력 화면만 보여 줘요</span></div>
+      <p class="hint">간편 모드에서는 <strong>금액·내역서</strong>와 <strong>단가·관리</strong> 탭이 숨겨져서 실수로 단가를 건드릴 일이 없어요.</p>
+      <div class="btn-row no-print">
+        <button class="primary-btn sm" type="button" id="copySimpleLink">🔗 간편 입력 링크 복사</button>
+        <button class="ghost-btn sm" type="button" id="openSimple">👀 간편 모드로 보기</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>☁️ 클라우드 동기화</h2></div>
+      <div class="cloud-panel" id="cloudPanel"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>💾 백업 · 내보내기</h2></div>
+      <div class="btn-row">
+        <button class="ghost-btn" id="exportJson" type="button">⬇️ JSON 백업</button>
+        <button class="ghost-btn" id="exportCsvAll" type="button">⬇️ 전체 CSV</button>
+        <button class="ghost-btn" id="importBtn" type="button">⬆️ 백업·연습파일 불러오기</button>
+        <button class="ghost-btn danger" id="resetBtn" type="button">🗑 전체 초기화</button>
+      </div>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+      <p class="hint">JSON 파일은 이 기기의 기록 전체(거래처·지점·품목·단가·수량)를 담아요. 복원할 때 <strong>합치기</strong> 또는 <strong>덮어쓰기</strong>를 고를 수 있어요.<br>
+        CSV는 엑셀에서 바로 열립니다(UTF-8).</p>
+    </section>
+  </section>
 </main>
 
-<footer class="wrap foot">
-  입력한 내용은 이 기기 브라우저에 자동 저장되고, 🔐 Google 로그인하면 같은 계정의 다른 기기와 실시간으로 같아져요.
+<footer class="wrap foot no-print">
+  <span id="footNote">입력한 내용은 이 기기 브라우저에 자동 저장되고, 🔐 Google 로그인하면 같은 계정의 다른 기기와 실시간으로 같아져요.</span>
   · <a href="../">우리집 대시보드</a>
 </footer>
-
-<!-- ⚙️ 관리 모달 -->
-<div class="modal" id="manageModal" hidden>
-  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="manageTitle">
-    <div class="modal-head">
-      <h2 id="manageTitle">관리 · 백업</h2>
-      <button class="icon-btn small" id="closeManage" type="button" aria-label="닫기">✕</button>
-    </div>
-    <div class="modal-body">
-      <section class="msec">
-        <h3>🏷 거래처 <span class="count-pill" id="partnerCount">0</span></h3>
-        <form id="partnerForm" class="inline-form" autocomplete="off">
-          <input id="partnerName" type="text" maxlength="30" placeholder="거래처 이름" aria-label="새 거래처 이름" required>
-          <input id="partnerMemo" type="text" maxlength="60" placeholder="메모 (선택)" aria-label="새 거래처 메모">
-          <button class="primary-btn sm" type="submit">추가</button>
-        </form>
-        <ul class="manage-list" id="partnerList"></ul>
-      </section>
-
-      <section class="msec">
-        <h3>📦 품목 <span class="count-pill" id="itemCount">0</span></h3>
-        <form id="itemForm" class="inline-form" autocomplete="off">
-          <input id="itemName" type="text" maxlength="30" placeholder="품목 이름" aria-label="새 품목 이름" required>
-          <input id="itemUnit" type="text" maxlength="8" placeholder="단위" value="개" aria-label="새 품목 단위">
-          <input id="itemPrice" type="number" min="0" step="10" inputmode="numeric" placeholder="단가 (선택)" aria-label="새 품목 단가">
-          <button class="primary-btn sm" type="submit">추가</button>
-        </form>
-        <ul class="manage-list" id="itemList"></ul>
-      </section>
-
-      <section class="msec">
-        <h3>☁️ 클라우드 동기화</h3>
-        <div class="cloud-panel" id="cloudPanel"></div>
-      </section>
-
-      <section class="msec">
-        <h3>💾 백업 · 내보내기</h3>
-        <div class="btn-row">
-          <button class="ghost-btn" id="exportJson" type="button">⬇️ JSON 백업</button>
-          <button class="ghost-btn" id="exportCsvAll" type="button">⬇️ 전체 CSV</button>
-          <button class="ghost-btn" id="exportCsvDay" type="button">⬇️ 이 날짜 CSV</button>
-          <button class="ghost-btn" id="importBtn" type="button">⬆️ 백업 복원</button>
-          <button class="ghost-btn danger" id="resetBtn" type="button">🗑 전체 초기화</button>
-        </div>
-        <input type="file" id="importFile" accept=".json,application/json" hidden>
-        <p class="hint">JSON 백업 파일에는 이 기기의 기록 전체가 담깁니다. 복원할 때 병합하거나 덮어쓸 수 있어요.<br>
-          CSV는 엑셀에서 바로 열립니다(UTF-8).</p>
-      </section>
-    </div>
-  </div>
-</div>
 
 <!-- 확인 창 -->
 <div class="modal" id="confirmModal" hidden>
@@ -206,9 +248,22 @@
   </div>
 </div>
 
+<!-- 입력 창 (이름 하나 받기) -->
+<div class="modal" id="promptModal" hidden>
+  <div class="modal-card small" role="dialog" aria-modal="true" aria-labelledby="promptTitle">
+    <h2 id="promptTitle">입력</h2>
+    <p id="promptMessage" class="confirm-msg"></p>
+    <input type="text" id="promptInput" maxlength="40" autocomplete="off">
+    <div class="btn-row end">
+      <button class="primary-btn sm" type="button" id="promptOk">확인</button>
+      <button class="ghost-btn sm" type="button" id="promptCancel">취소</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="cloud.js?v=3"></script>
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="cloud.js?v=4"></script>
+<script type="module" src="app.js?v=4"></script>
 </body>
 </html>
