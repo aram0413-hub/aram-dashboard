@@ -198,7 +198,7 @@ function closeChoice(value) {
 /* ====== 4. 클라우드 동기화 ====== */
 const cloud = {
   wired: false, user: null, saving: false, dirty: false,
-  lastSync: '', error: '', applying: false, pushTimer: null, startedFor: ''
+  lastSync: '', error: '', applying: false, pushTimer: null, startedFor: '', retries: 0
 };
 
 function cloudApi() { return window.DeliveryCloud || null; }
@@ -260,6 +260,7 @@ async function startCloud() {
     const data = await api.read();
     const remote = data && data.state ? normalize(data.state) : null;
     const localHas = hasData(state);
+    let decided = true;
 
     if (!remote) {
       if (localHas) await pushCloud();
@@ -275,14 +276,20 @@ async function startCloud() {
           { label: '나중에', value: null }
         ]
       });
-      localStorage.setItem(key, '1');
       if (answer === 'pull') { backupLocal(); applyRemote(remote, '☁️ 클라우드 내용으로 맞췄어요'); }
       else if (answer === 'push') { await pushCloud(); }
+      else decided = false;
     } else if (remote.updatedAt && remote.updatedAt > state.updatedAt) {
       applyRemote(remote, '☁️ 다른 기기의 기록을 불러왔어요');
     } else if (state.updatedAt > (remote.updatedAt || '')) {
       await pushCloud();
     }
+
+    if (decided) { try { localStorage.setItem(key, '1'); } catch (err) { /* 무시 */ } }
+    cloud.retries = 0;
+    cloud.error = '';
+    renderCloudButton();
+    renderCloudPanel();
 
     if (cloud.user) {
       api.watch((data2) => {
@@ -294,8 +301,13 @@ async function startCloud() {
     }
   } catch (err) {
     cloud.error = (err && err.code) || 'read_error';
+    cloud.startedFor = '';
     renderCloudButton();
     renderCloudPanel();
+    if (cloud.retries < 3) {
+      cloud.retries += 1;
+      setTimeout(() => { if (cloud.user) startCloud(); }, 4000 * cloud.retries);
+    }
   }
 }
 
@@ -461,7 +473,9 @@ function renderStats() {
     },
     {
       k: '⏳ 미배송', v: `${fmtNum(pending)}<small>건</small>`,
-      s: partial ? `그중 부분배송 ${fmtNum(partial)}건` : (count ? '모두 배송완료' : '등록된 주문 없음'),
+      s: !count ? '등록된 주문 없음'
+        : pending === 0 ? '모두 배송완료'
+        : partial ? `그중 부분배송 ${fmtNum(partial)}건` : '아직 출고 전',
       cls: pending > 0 ? 'is-warn' : ''
     }
   ];
@@ -1252,8 +1266,10 @@ function bindMain() {
     });
   });
 
-  $('#qtyOrdered').addEventListener('input', () => { clampShipToQty(); syncFormUnits(); });
+  $('#qtyOrdered').addEventListener('input', () => { syncFormUnits(); });
+  $('#qtyOrdered').addEventListener('change', () => { clampShipToQty(); syncFormUnits(); });
   $('#qtyShipped').addEventListener('input', syncStatusSeg);
+  $('#qtyShipped').addEventListener('change', () => { clampShipToQty(); syncFormUnits(); });
 
   $('#statusSeg').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-status]');
