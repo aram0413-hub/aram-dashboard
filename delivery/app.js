@@ -30,6 +30,14 @@ function fmtNum(n) {
 }
 const fmtInput = (n) => String(round3(n));
 const fmtWon = (n) => (Math.round(Number(n) || 0)).toLocaleString('ko-KR') + '원';
+// 달력 칸처럼 좁은 곳에서 쓰는 축약 금액: 2,024,000 → 202만 / 202,400,000 → 2억
+const fmtWonShort = (n) => {
+  const v = Math.round(Number(n) || 0);
+  const trim = (x) => String(Math.round(x * 10) / 10).replace(/\.0$/, '');
+  if (v >= 100000000) return trim(v / 100000000) + '억';
+  if (v >= 10000) return trim(v / 10000) + '만';
+  return v.toLocaleString('ko-KR');
+};
 
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const fmtDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -839,10 +847,13 @@ function renderCalendar() {
     if (c.dow === 6) cls.push('sat');
     if (c.date === today) cls.push('is-today');
     if (groups.length) cls.push('has-data');
-    return `<button type="button" class="${cls.join(' ')}" data-date="${c.date}" ${c.inMonth ? '' : 'tabindex="-1"'}>
-      <span class="cal-d"><b>${c.day}</b>${totalQty ? `<span>${fmtNum(totalQty)}</span>` : ''}</span>
+    const label = groups.length
+      ? `${c.day}일 · ${groups.map(([bid, g]) => `${branchName(bid)} ${fmtNum(g.qty)}개`).join(', ')}` + (totalAmt ? ` · ${fmtWon(totalAmt)}` : '')
+      : `${c.day}일`;
+    return `<button type="button" class="${cls.join(' ')}" data-date="${c.date}" title="${esc(label)}" aria-label="${esc(label)}" ${c.inMonth ? '' : 'tabindex="-1"'}>
+      <span class="cal-d"><b>${c.day}</b>${totalQty ? `<span class="cal-q">${fmtNum(totalQty)}</span>` : ''}</span>
       ${chips}${more}
-      ${totalAmt ? `<span class="cal-tot">${fmtWon(totalAmt)}</span>` : ''}
+      ${totalAmt ? `<span class="cal-tot"><span class="full">${fmtWon(totalAmt)}</span><span class="short">${fmtWonShort(totalAmt)}</span></span>` : ''}
     </button>`;
   }).join('');
 }

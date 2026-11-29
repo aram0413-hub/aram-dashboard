@@ -192,24 +192,41 @@ input:focus, select:focus { border-color: #b9aef7; box-shadow: 0 0 0 3px rgba(12
 .ms-cell.hl p:last-child { color: var(--mint-deep); }
 @media (max-width: 420px) { .money-sum { grid-template-columns: 1fr 1fr; } }
 
-/* 달력 */
-.cal-wrap { overflow-x: auto; }
-.cal-dow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; font-size: 12px; color: var(--ink-soft); text-align: center; padding-bottom: 6px; min-width: 560px; }
+/* 달력 — 7열이 어떤 폭에서도 화면 안에 들어오도록 min-width 없이 1fr로 나눕니다 */
+.cal-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
+.cal-dow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; font-size: 12px; color: var(--ink-soft); text-align: center; padding-bottom: 6px; }
 .cal-dow .sun { color: #e0645a; }
 .cal-dow .sat { color: #4a7ff0; }
-.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; min-width: 560px; }
-.cal-cell { min-height: 78px; border: 1px solid var(--line); border-radius: 10px; padding: 4px 5px; background: #fff; text-align: left; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-cell { min-width: 0; min-height: 78px; border: 1px solid var(--line); border-radius: 10px; padding: 4px 5px; background: #fff; text-align: left; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
 .cal-cell.is-out { background: #faf9fd; opacity: .45; }
 .cal-cell.is-today { box-shadow: inset 0 0 0 2px #b9aef7; }
 .cal-cell.has-data { background: #f4fefb; border-color: #cdeee1; }
 .cal-cell:hover { border-color: #cfc4ff; }
-.cal-d { font-size: 12px; color: var(--ink-soft); display: flex; justify-content: space-between; align-items: center; }
+.cal-d { font-size: 12px; color: var(--ink-soft); display: flex; justify-content: space-between; align-items: center; gap: 2px; }
 .cal-d b { font-size: 13px; color: var(--ink); font-weight: 400; }
+.cal-d .cal-q { font-size: 11px; color: var(--ink-soft); }
 .cal-cell.sun .cal-d b { color: #e0645a; }
 .cal-cell.sat .cal-d b { color: #4a7ff0; }
-.cal-b { font-size: 10px; line-height: 1.35; color: #4b4660; background: #e9fbf4; border-radius: 6px; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-b { font-size: 10px; line-height: 1.35; color: #4b4660; background: #e9fbf4; border-radius: 6px; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .cal-b em { font-style: normal; color: var(--mint-deep); }
-.cal-tot { font-size: 10px; color: var(--ink-soft); margin-top: auto; text-align: right; }
+.cal-tot { font-size: 10px; color: var(--ink-soft); margin-top: auto; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-tot .short { display: none; }
+
+/* 모바일(360~430px): 달력 칸을 컴팩트하게 줄여 가로 스크롤 없이 7열 유지 */
+@media (max-width: 640px) {
+  .cal-wrap { overflow-x: visible; }
+  .cal-dow { gap: 2px; font-size: 10.5px; padding-bottom: 4px; }
+  .cal-grid { gap: 2px; }
+  .cal-cell { min-height: 54px; padding: 2px; border-radius: 7px; gap: 1px; letter-spacing: -.2px; }
+  .cal-d { font-size: 9.5px; line-height: 1.2; }
+  .cal-d b { font-size: 11.5px; }
+  .cal-d .cal-q { font-size: 9px; }
+  .cal-b { font-size: 9px; line-height: 1.3; padding: 1px 2px; border-radius: 4px; }
+  .cal-tot { font-size: 9px; line-height: 1.2; }
+  .cal-tot .full { display: none; }
+  .cal-tot .short { display: inline; }
+}
 
 /* 납품내역서 */
 .statement { background: #fff; }
