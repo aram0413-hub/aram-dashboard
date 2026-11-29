@@ -1461,7 +1461,7 @@ function init() {
   $('#datePicker').min = '2000-01-01';
 
   if (SIMPLE) {
-    $$('[data-full-only]').forEach((el) => { el.hidden = true; });
+    $$('[data-full-only]').forEach((el) => { el.hidden = true; el.style.display = 'none'; });
     $('#footNote').textContent = '수량만 입력하는 간편 모드예요. 기록은 이 기기에 자동 저장되고, 로그인하면 다른 기기와 같아져요.';
     const back = document.createElement('button');
     back.type = 'button';
