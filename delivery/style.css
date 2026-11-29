@@ -526,10 +526,12 @@ input::placeholder { color: #b6b2c6; }
   .list-tools { width: 100%; }
   .list-tools .search { flex: 1; width: auto; min-width: 0; }
   .order { grid-template-columns: 1fr; gap: 8px; }
-  .order-actions { justify-content: space-between; }
-  .order-actions .stepper { order: 1; }
+  .order-top { gap: 6px; }
+  .order-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .order-actions .stepper { order: 1; flex: 1 1 100%; justify-content: space-between; }
+  .order-actions .stepper input { flex: 0 0 auto; }
+  .order-actions .mini-btn { order: 2; flex: 1 1 0; }
   .order-actions .mini-btn.primary { order: 2; }
-  .order-actions .mini-btn:not(.primary) { order: 3; }
   .grid-2 { gap: 8px; }
   .step-btn { width: 36px; min-width: 36px; }
   .modal { padding: 10px; align-items: flex-end; }

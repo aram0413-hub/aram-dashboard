@@ -288,6 +288,7 @@ async function startCloud() {
     if (decided) { try { localStorage.setItem(key, '1'); } catch (err) { /* 무시 */ } }
     cloud.retries = 0;
     cloud.error = '';
+    if (!cloud.lastSync) cloud.lastSync = state.updatedAt;
     renderCloudButton();
     renderCloudPanel();
 
