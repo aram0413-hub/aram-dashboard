@@ -302,6 +302,8 @@ input:focus, select:focus { border-color: #b9aef7; box-shadow: 0 0 0 3px rgba(12
   .stmt-table thead { display: table-header-group; }
   .stmt-table tr { page-break-inside: avoid; }
   .stmt-table tr.grp { page-break-after: avoid; }
+  .stmt-table tbody.grp-body { page-break-inside: avoid; }
+  .stmt-table tr.sub { page-break-before: avoid; }
   .stmt-table th, .stmt-table td { border-color: #999; }
   .stmt-info th, .stmt-info td, .stmt-sum th, .stmt-sum td { border-color: #999; }
   .stmt-title h3 { font-size: 18px; }

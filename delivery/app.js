@@ -896,7 +896,7 @@ function renderStatement() {
     const head = `<tr class="grp"><td colspan="6" class="g-name"><strong>${esc(g.name)}</strong>
       ${g.client ? `<span class="mrow-memo">(${esc(g.client)})</span>` : ''}</td></tr>`;
     const lines = g.items.map((r) => `<tr>
-      <td>${esc(g.name)}</td>
+      <td></td>
       <td>${esc(r.name)}</td>
       <td class="num">${fmtNum(r.qty)}</td>
       <td class="num">${fmtNum(r.price)}</td>
@@ -909,7 +909,7 @@ function renderStatement() {
       <td class="num"></td>
       <td class="num">${fmtNum(g.amount)}</td>
       <td></td></tr>`;
-    return head + lines + sub;
+    return `<tbody class="grp-body">${head}${lines}${sub}</tbody>`;
   }).join('');
 
   box.innerHTML = `
@@ -926,7 +926,7 @@ function renderStatement() {
         <th style="width:16%">지점</th><th>품목</th><th class="num" style="width:11%">수량</th>
         <th class="num" style="width:14%">단가</th><th class="num" style="width:16%">수수료</th><th style="width:18%">비고</th>
       </tr></thead>
-      <tbody>${rows}</tbody>
+      ${rows}
     </table>
     <div class="stmt-sum">
       <table>
