@@ -2807,10 +2807,11 @@
     return '';
   }
 
+  /* 은행 이름은 파일 이름과 맨 앞 몇 줄(보통 제목·머리글)에서만 찾는다.
+     거래 내용(예: '기업은행에서')에 섞인 은행 이름을 출처로 착각하지 않게. */
   function bankGuess(text, fileName) {
-    const s = `${fileName || ''} ${String(text || '').slice(0, 3000)}`;
-    const found = mapBankName(s);
-    return found || '';
+    const head = String(text || '').split(/\r?\n/).slice(0, 3).join(' ').slice(0, 240);
+    return mapBankName(`${fileName || ''} ${head}`) || '';
   }
 
   /* --- 표(행렬) → 내역 --- */
