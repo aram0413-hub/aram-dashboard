@@ -3094,6 +3094,7 @@
         <div class="bk-line1">
           <span class="bk-date">${md}</span>
           <span class="bk-type ${row.type}">${row.type === 'income' ? '입금' : '출금'}</span>
+          ${row.bank ? `<span class="bk-tag bank">${escapeHtml(row.bank)}</span>` : ''}
           ${tags.join('')}
           <span class="bk-amt${row.type === 'income' ? ' income' : ''}">${row.type === 'income' ? '+' : '-'}${won(row.amount)}</span>
         </div>
