@@ -2964,16 +2964,27 @@
       };
     });
     /* 같은 금액의 입금·출금 짝 → 내부이체로 추정 (기본은 포함, 표시만) */
-    withFlags.forEach((a) => {
-      if (a.estimate) return;
-      const mate = withFlags.find((b) => b !== a && b.amount === a.amount && b.type !== a.type
-        && Math.abs((new Date(b.date) - new Date(a.date)) / 86400000) <= 5
-        && /(이체|대체|송금|계좌|현금|ATM|CD)/.test(`${a.text} ${b.text}`));
-      if (mate) {
+    const byAmount = new Map();
+    withFlags.forEach((r) => {
+      const k = String(r.amount);
+      if (!byAmount.has(k)) byAmount.set(k, []);
+      byAmount.get(k).push(r);
+    });
+    byAmount.forEach((group) => {
+      if (group.length < 2) return;
+      const ins = group.filter((r) => r.type === 'income' && !r.estimate);
+      const outs = group.filter((r) => r.type === 'expense' && !r.estimate);
+      if (!ins.length || !outs.length) return;
+      ins.forEach((a) => {
+        if (a.estimate) return;
+        const mate = outs.find((b) => !b.estimate
+          && Math.abs((new Date(b.date) - new Date(a.date)) / 86400000) <= 5
+          && /(이체|대체|송금|계좌|현금|ATM|CD)/.test(`${a.text} ${b.text}`));
+        if (!mate) return;
         a.estimate = true;
         mate.estimate = true;
-        if (a.category === '기타') a.category = a.type === 'income' ? '이체·입금' : '기타';
-      }
+        if (a.category === '기타') a.category = '이체·입금';
+      });
     });
     withFlags.forEach((r) => {
       const key = BK_KEY(r);
@@ -3094,9 +3105,12 @@
     </div>`;
   }
 
+  const BK_RENDER_MAX = 400;
+
   function bankRenderPreview() {
     const s = bkSums();
-    const list = bkFiltered();
+    const all = bkFiltered();
+    const list = all.slice(0, BK_RENDER_MAX);
     $('#bankSub').textContent = `${bkFile ? bkFile + ' · ' : ''}${bkRows.length}건 읽음 — 확인하고 '가계부에 반영'을 눌러 주세요`;
     $('#bankBody').innerHTML = `
       <div class="bank-sum">
@@ -3116,6 +3130,7 @@
       <div class="bank-list">
         ${list.length ? list.map((r) => bkRowHtml(r, bkRows.indexOf(r))).join('') : '<div class="bk-empty">보여 줄 내역이 없어요.</div>'}
       </div>
+      ${all.length > list.length ? `<p class="bank-help">화면에는 ${BK_RENDER_MAX}건까지만 보여 줘요 (${all.length}건). 체크·분류는 아래 [모두 포함/모두 제외]와 반영에 그대로 적용돼요.</p>` : ''}
       ${bkSheetNote ? `<p class="bank-help">${escapeHtml(bkSheetNote)}</p>` : ''}`;
     $('#bankFoot').innerHTML = `
       <span class="sum">${s.count ? `선택 <b>${s.count}건</b> · 지출 <b>${won(s.sumE)}</b> · 수입 <b>${won(s.sumI)}</b>` : '반영할 내역을 골라 주세요'}</span>
