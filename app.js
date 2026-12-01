@@ -2757,7 +2757,8 @@
   const HEAD_KEYS = {
     date: ['거래일시', '거래일자', '거래년월일', '거래일', '거래시각', '이용일시', '이용일자', '이용일', '사용일', '승인일', '일자', '일시', '날짜', '등록일'],
     time: ['거래시간', '이용시간', '시간', '시각'],
-    desc: ['거래내용', '받는분', '보낸분', '이용내역', '상대계좌', '상대방', '거래처', '가맹점', '사용처', '기재내용', '거래기록', '적요', '내용', '내역', '상호'],
+    desc: ['거래내용', '이용내역', '가맹점', '사용처', '기재내용', '거래기록', '적요', '내용', '내역', '상호'],
+    party: ['상대계좌', '상대방', '받는분', '보낸분', '거래처', '예금주'],
     out: ['출금금액', '출금액', '찾으신금액', '인출금액', '보낸금액', '송금액', '지급액', '지급', '인출', '출금'],
     inc: ['입금금액', '입금액', '맡기신금액', '받은금액', '입금'],
     amt: ['거래금액', '결제금액', '이용금액', '사용금액', '승인금액', '원화금액', '거래액', '금액'],
@@ -2893,8 +2894,13 @@
       if (map) {
         const cell = (k) => (map[k] ? cells[map[k].idx] : '');
         const date = parseBankDate(cell('date'));
-        const desc = [cell('desc'), cell('memo'), cell('acct')]
-          .map((v) => String(v == null ? '' : v).trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+        const pick = (k) => String(cell(k) == null ? '' : cell(k)).replace(/\s+/g, ' ').trim();
+        const parts = [];
+        [pick('desc'), pick('party'), pick('memo')].forEach((v) => {
+          if (v && parts.indexOf(v) < 0) parts.push(v);
+        });
+        if (!parts.length && pick('acct')) parts.push(pick('acct'));
+        const desc = parts.join(' ').slice(0, 100);
         const outAmt = Math.abs(parseBankAmount(cell('out')));
         const inAmt = Math.abs(parseBankAmount(cell('inc')));
         const rawAmt = parseBankAmount(cell('amt'));
@@ -3028,7 +3034,7 @@
           <button type="button" class="btn btn-pink btn-sm" id="bankParse">내역 읽기 →</button>
         </div>
         <p class="bank-help">
-          <b>이런 줄도 알아서 찾아요</b> — 거래일시/일자 · 적요/내용/거래처 · 출금·입금(또는 금액+구분) · 잔액 · 메모.<br>
+          <b>이런 줄도 알아서 찾아요</b> — 거래일시/일자 · 적요·내용·거래처(상대) · 출금·입금(또는 금액+구분) · 잔액 · 메모.<br>
           머리글이 없는 표는 날짜·금액 모양을 보고 줄마다 나눠 읽어요. 읽은 뒤 미리보기에서 분류·내용을 고칠 수 있어요.<br>
           카드대금·본인 계좌 이체로 보이는 줄은 <b>합산에서 빼도록 미리 체크가 풀려</b> 있어요.
         </p>
