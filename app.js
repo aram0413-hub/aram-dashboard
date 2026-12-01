@@ -2795,22 +2795,24 @@
 
   function mapBankName(s) {
     const t = String(s || '');
-    if (/새마을|MG|KFCC/i.test(t)) return '새마을금고';
-    if (/기업|IBK/i.test(t)) return '기업은행';
-    if (/토스/i.test(t)) return '토스뱅크';
-    if (/카카오|카뱅/i.test(t)) return '카카오뱅크';
-    if (/국민|KB/i.test(t)) return '국민은행';
-    if (/신한/i.test(t)) return '신한은행';
-    if (/하나/i.test(t)) return '하나은행';
-    if (/농협|NH/i.test(t)) return '농협은행';
-    if (/우리/i.test(t)) return '우리은행';
+    if (/새마을|KFCC|MG새마을/i.test(t)) return '새마을금고';
+    if (/기업은행|IBK/i.test(t)) return '기업은행';
+    if (/토스뱅크/i.test(t)) return '토스뱅크';
+    if (/카카오뱅크|카뱅/i.test(t)) return '카카오뱅크';
+    if (/KB국민|국민은행/i.test(t)) return '국민은행';
+    if (/신한은행/i.test(t)) return '신한은행';
+    if (/하나은행|KEB하나/i.test(t)) return '하나은행';
+    if (/농협은행|NH농협/i.test(t)) return '농협은행';
+    if (/우리은행/i.test(t)) return '우리은행';
     return '';
   }
 
   /* 은행 이름은 파일 이름과 맨 앞 몇 줄(보통 제목·머리글)에서만 찾는다.
      거래 내용(예: '기업은행에서')에 섞인 은행 이름을 출처로 착각하지 않게. */
   function bankGuess(text, fileName) {
-    const head = String(text || '').split(/\r?\n/).slice(0, 3).join(' ').slice(0, 240);
+    /* 숫자가 없는 윗줄(제목·머리글)만 본다 — 거래 내용의 상호에서 은행 이름을 잘못 읽지 않도록 */
+    const head = String(text || '').split(/\r?\n/)
+      .filter((l) => l.trim() && !/\d/.test(l)).slice(0, 2).join(' ').slice(0, 200);
     return mapBankName(`${fileName || ''} ${head}`) || '';
   }
 
