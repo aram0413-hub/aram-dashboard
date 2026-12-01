@@ -5,14 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>우리집 대시보드</title>
 <meta name="description" content="아이들 케어, 내 업무, 사업, 가계부를 한 화면에 모은 가족 대시보드">
-<meta name="theme-color" content="#ffe7f1">
+<meta name="theme-color" content="#0d1017">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=31">
+<link rel="stylesheet" href="style.css?v=32">
+<script>
+/* 테마: 기본은 어두운 화면. html[data-theme] 로만 바뀐다. (깜빡임 방지용으로 먼저 실행) */
+try { document.documentElement.dataset.theme = (localStorage.getItem('uri-jip-theme') === 'light') ? 'light' : 'dark'; }
+catch (e) { document.documentElement.dataset.theme = 'dark'; }
+/* 점검용: 스크립트 오류를 모아 둔다 (화면에는 보이지 않음) */
+window.__errs = [];
+window.addEventListener('error', function (e) { window.__errs.push(String((e && e.message) || 'error')); });
+window.addEventListener('unhandledrejection', function (e) {
+  window.__errs.push('promise: ' + String((e && e.reason && e.reason.message) || (e && e.reason) || ''));
+});
+</script>
 </head>
 <body>
 <div class="blobs" aria-hidden="true">
@@ -26,6 +37,9 @@
       <span class="brand-text">우리집 대시보드</span>
     </div>
     <div class="top-actions">
+      <button class="icon-btn theme-btn" id="themeBtn" type="button" aria-label="화면 밝기 바꾸기" title="다크·라이트 화면 바꾸기">
+        <span class="theme-ico" aria-hidden="true">🌙</span><span class="theme-btn-label">다크</span>
+      </button>
       <button class="icon-btn cloud-btn" id="cloudBtn" type="button" aria-label="Google 로그인(동기화)" title="Google 로그인으로 폰·패드 실시간 동기화">
         <span class="cloud-ico" aria-hidden="true">🔐</span><span class="cloud-dot is-idle" aria-hidden="true"></span><span class="cloud-btn-label">로그인</span>
       </button>
@@ -197,6 +211,7 @@
         <p class="panel-desc">이번 달 예산·지출과 주거 고정지출을 함께 봐요.</p>
       </div>
       <div class="head-tools">
+        <button class="btn btn-bank btn-sm" type="button" id="bankImportBtn" title="새마을금고·기업은행·토스뱅크 입출금 내역을 붙여넣거나 파일로 올려 자동 분류">🏦 통장 내역 자동분류</button>
         <button class="btn btn-ghost btn-sm" type="button" id="moneyImportBtn" title="카드 내역 JSON 파일을 이 기기에서만 불러와요">📥 파일로 불러오기</button>
         <div class="month-picker">
           <button class="icon-btn sm" type="button" id="prevMonth" aria-label="이전 달">◀</button>
@@ -239,9 +254,23 @@
   </form>
 </dialog>
 
+<dialog id="bankModal" class="bank-modal" aria-labelledby="bankTitle">
+  <div class="bank-inner">
+    <header class="bank-head">
+      <div>
+        <h2 id="bankTitle">🏦 통장 내역 자동분류</h2>
+        <p class="sub" id="bankSub">새마을금고 · 기업은행 · 토스뱅크 입출금 내역을 붙여넣으면 알아서 나눠 담아요</p>
+      </div>
+      <button class="icon-btn sm" type="button" id="bankClose" aria-label="닫기">✕</button>
+    </header>
+    <div class="bank-body" id="bankBody"></div>
+    <footer class="bank-foot" id="bankFoot"></footer>
+  </div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=31"></script>
-<script type="module" src="cloud.js?v=31"></script>
+<script src="app.js?v=32"></script>
+<script type="module" src="cloud.js?v=32"></script>
 </body>
 </html>
